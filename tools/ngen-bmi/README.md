@@ -169,15 +169,59 @@ run.nexus("nex-11224")                         # DataFrame of nex-11224_output.c
 
 ## How a change reaches ngen
 
-| Catalog status | Route | Notes |
-|---|---|---|
-| `equivalent` | `model_params` | proven bit-identical to a config edit |
-| `unexercised`, `untested` | `model_params` | `validate()` warns: no effect shown or not compared |
-| `differs`, `none` (config-only) | `init_config` | the config files are copied into `<run_dir>/configs/<model>/` and edited |
+Each `set()` call reaches ngen by one of two **routes**:
 
-`set(..., route="init_config")` or `route="model_params"` forces a route when the catalog allows
-it. When a parameter is changed for some catchments and also for all of them, the
-catchment-specific value wins.
+- **`model_params`**: the value is written to the module's `model_params` block in the
+  realization. ngen initializes the model from its usual config files, then applies the value
+  with BMI `SetValue` right after `initialize()`. No config file is changed.
+- **`init_config`**: the module's config files are copied into `<run_dir>/configs/<model>/` and
+  the value is edited in the copies. The realization's `init_config` points at the copies, so
+  the model reads the new value during `initialize()`. The original config files are not changed.
+
+### Why both routes exist
+
+Setting a parameter after `initialize()` does not always give the same results as setting it in
+the config file. Some models compute other quantities from a parameter during `initialize()`, and
+a later `SetValue` does not update them. The parameter catalog (in `tools/bmi-wrappers`) records
+what the equivalence tests found for each parameter, and `set()` chooses the route from that
+status:
+
+| Catalog status | What the tests found | Route |
+|---|---|---|
+| `equivalent` | `SetValue` after `initialize()` gives results bit-identical to a config edit | `model_params` |
+| `unexercised` | Compared, but changing the value had no visible effect in the test | `model_params`; `validate()` warns |
+| `untested` | The BMI path works but was never compared with a config edit | `model_params`; `validate()` warns |
+| `differs` | `SetValue` after `initialize()` gives different results from a config edit | `init_config` |
+| `none` | The parameter is not a BMI variable and can only be set in the config file (all PET parameters, for example) | `init_config` |
+
+If a parameter is `differs` and the catalog gives no config key for it, `set()` raises
+`NotSettable`.
+
+`cfe.parameters()` shows the catalog status and the chosen route for each parameter.
+
+### Forcing a route
+
+Pass `route="model_params"` or `route="init_config"` to `set()` to override the catalog's choice:
+
+```python
+cfe.set(max_gw_storage=0.02, route="model_params")   # catalog says "differs"
+```
+
+The override must be possible, or `set()` raises `NotSettable`:
+
+- `model_params` needs the parameter to be a BMI variable. Forcing it for a `differs` parameter
+  is allowed, but `validate()` warns that the results are known to differ from a config edit.
+- `init_config` needs a config key for the parameter in the catalog.
+
+### All catchments vs. some catchments
+
+```python
+cfe.set(refkdt=2.0)                            # every catchment
+cfe.set(refkdt=3.0, catchments=["cat-11223"])  # cat-11223 only
+```
+
+`cat-11223` gets 3.0 and every other catchment gets 2.0. The catchment-specific value always wins,
+in the same way as a `catchments.<id>` entry in a realization overrides `global`.
 
 ## What `run()` does
 
