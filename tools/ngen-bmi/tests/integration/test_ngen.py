@@ -272,3 +272,30 @@ def test_topmodel_model_params_equal_config_edit(runs, topmodel_run_file, name, 
     ra, rb = results(a, runs / f"tm_{name}_mp"), results(b, runs / f"tm_{name}_cfg")
     assert identical(ra, rb), f"worst rel {worst_rel(ra, rb):.3g}"
     assert not identical(ra, base_tm), f"{name}={value} had no effect"
+
+
+# ------------------------------------------------ MPI: a 2-rank run equals the serial run
+def _mpi_missing():
+    from ngen_bmi.runner import find_mpirun, find_partition_generator, ngen_info
+    binary = find_ngen()
+    if ngen_info(binary).get("NGEN_WITH_MPI", "OFF").upper() != "ON":
+        return f"{binary} was built without NGEN_WITH_MPI (configure with MPI=ON)"
+    try:
+        find_mpirun()
+        find_partition_generator(binary)
+    except FileNotFoundError as err:
+        return str(err)
+    return None
+
+
+def test_parallel_run_equals_serial(runs, base):
+    missing = _mpi_missing()
+    if missing:
+        pytest.skip(missing)
+    p = load()
+    run = p.run(runs / "mpi2", drop_routing=True, overwrite=True, nprocs=2)
+    assert (run.run_dir / "partitions_2.json").is_file()
+    par = {cat: run.catchment(cat).drop(columns=["Time"]) for cat in run.catchment_ids()}
+    assert par.keys() == base.keys()
+    assert identical(par, base), f"2 ranks vs serial: worst rel {worst_rel(par, base):.3g}"
+    assert run.nexus_ids()

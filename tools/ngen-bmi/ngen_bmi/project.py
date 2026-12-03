@@ -36,7 +36,8 @@ from .localize import local_config_edits, localize_libraries
 from .realization import (ID_PATTERN, ModuleRef, absolutize, catchment_override, get_at,
                           iter_modules, resolve_id)
 from .registry import keys_for_model_type, load_registry
-from .runner import RunResult, check_features, find_ngen, required_features, run_ngen
+from .runner import (RunResult, check_features, find_ngen, find_partition_generator,
+                     generate_partitions, partition_count, required_features, run_ngen)
 
 __all__ = ["MODEL_PARAMS", "INIT_CONFIG", "Change", "LocalizationWarning", "Module", "NotSettable",
            "Project", "ValidationError", "ValidationWarning", "choose_route"]
@@ -571,13 +572,24 @@ class Project:
     # ------------------------------------------------------------ running
     def run(self, run_dir: PathLike, *, validate: bool = True, drop_routing: bool = False,
             ngen: Optional[PathLike] = None, overwrite: bool = False,
-            timeout: Optional[float] = None) -> RunResult:
+            timeout: Optional[float] = None, nprocs: Optional[int] = None,
+            partition: Optional[PathLike] = None,
+            mpirun: Optional[PathLike] = None) -> RunResult:
         """Write the run into ``run_dir``, validate it, and run ngen.
 
         ngen runs with :attr:`root` as its working directory; its output and
         ``ngen.log`` go to ``run_dir``. ``overwrite=True`` replaces an earlier run
         there (a directory holding ``realization.json``).
+
+        ``nprocs > 1`` runs ngen under ``mpirun -n nprocs``; the binary must be
+        built with ``NGEN_WITH_MPI``. The partition config is ``partition`` when
+        given (``nprocs`` defaults to its partition count), otherwise
+        ``partitionGenerator`` writes one. Either way it is kept in ``run_dir``
+        as ``partitions_<nprocs>.json``. ``nprocs`` of ``None`` or 1 is a serial run.
         """
+        nprocs = self._resolve_nprocs(nprocs, partition)
+        # Read it now: with overwrite=True the file may live in run_dir, which is removed below.
+        partition_bytes = Path(partition).read_bytes() if partition is not None else None
         run_dir = Path(run_dir).resolve()
         if run_dir.exists() and any(run_dir.iterdir()):
             if not overwrite:
@@ -589,9 +601,37 @@ class Project:
             shutil.rmtree(run_dir)
         binary = find_ngen(ngen)
         path, real, checks = self._build(run_dir, drop_routing)
-        check_features(binary, required_features(
-            real, {self.hydrofabric.catchments, self.hydrofabric.nexus}))
+        needed = required_features(real, {self.hydrofabric.catchments, self.hydrofabric.nexus})
+        if nprocs > 1:
+            needed.append("NGEN_WITH_MPI")
+        check_features(binary, needed)
         if validate:
             self._validate_checks(checks)
-        run_ngen(binary, self.hydrofabric, path, run_dir / "ngen.log", self.root, timeout)
+        parts = None
+        if nprocs > 1:
+            parts = run_dir / f"partitions_{nprocs}.json"
+            if partition is not None:
+                parts.write_bytes(partition_bytes)
+            else:
+                generate_partitions(find_partition_generator(binary), self.hydrofabric, parts,
+                                    nprocs, run_dir / "partition.log", timeout)
+        run_ngen(binary, self.hydrofabric, path, run_dir / "ngen.log", self.root, timeout,
+                 nprocs=nprocs, partition=parts, mpirun=mpirun)
         return RunResult(run_dir)
+
+    def _resolve_nprocs(self, nprocs: Optional[int], partition: Optional[PathLike]) -> int:
+        """The number of MPI ranks: ``nprocs``, else the partition file's count, else 1."""
+        if partition is not None:
+            count = partition_count(partition)
+            if nprocs is not None and nprocs != count:
+                raise ValueError(f"nprocs={nprocs} but {partition} has {count} partitions")
+            nprocs = count
+        if nprocs is None:
+            return 1
+        if isinstance(nprocs, bool) or not isinstance(nprocs, int) or nprocs < 1:
+            raise ValueError(f"nprocs must be a positive integer, not {nprocs!r}")
+        n_cats = len(self.catchment_ids())
+        if nprocs > n_cats:
+            raise ValueError(f"nprocs={nprocs} is more than the {n_cats} catchments; ngen "
+                             f"needs at least one catchment per rank")
+        return nprocs

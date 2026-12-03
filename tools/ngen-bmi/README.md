@@ -20,6 +20,9 @@ make -C commands install-ngen-bmi    # bmi_setup (pkdash/BMI) and ngen_bmi, edit
 - **Build configuration.** The default `make -C commands configure` turns off BMI C and Fortran.
   A binary built that way cannot run CFE, PET or Noah, so `run()` raises `NgenRunError`. Check
   the active configuration with `make -C commands show-config`.
+- **Planning parallel runs?** Use `make -C commands configure-fortran MPI=ON` instead. The binary
+  still runs serially, and you avoid a full clean rebuild later. See
+  [Parallel runs (MPI)](#parallel-runs-mpi).
 - **Missing wrappers.** `install-bmi-wrappers` skips any wrapper whose native library is missing
   and tells you which `build-*-lib` target to run. With `build` done first, CFE, Noah-OWP and
   PET install. Ignore the skips for models you don't use.
@@ -239,6 +242,54 @@ in the same way as a `catchments.<id>` entry in a realization overrides `global`
   - the binary was built without a feature the realization needs (from `ngen --info`).
 - **Binary.** The `ngen` binary is the `ngen=` argument, then `$NGEN_BIN`, then
   `cmake_build/ngen`, then `PATH`.
+
+### Parallel runs (MPI)
+
+`run(..., nprocs=N)` splits the catchments across `N` MPI ranks. It follows the same steps as
+running ngen by hand, and as CIROH-UA/ciroh_pyngiab:
+
+```python
+p.run("runs/exp1", nprocs=4, drop_routing=True)                          # partitionGenerator, then mpirun -n 4
+p.run("runs/exp1", nprocs=4, partition="parts.json", drop_routing=True)  # bring your own partition config
+p.run("runs/exp1", partition="parts.json", drop_routing=True)            # N = the file's partition count
+p.run("runs/exp1", drop_routing=True)                                    # serial (also nprocs=1)
+```
+
+1. The partition config is copied, or written by `partitionGenerator <cats> <nexus> <out> N '' ''`,
+   to `run_dir/partitions_<N>.json`. The generator's output goes to `run_dir/partition.log`.
+2. ngen runs as `mpirun -n N ngen <cats> all <nexus> all realization.json partitions_<N>.json`.
+   Every rank writes to the same `run_dir` and to `ngen.log`. Results are read the same way as
+   for a serial run, and the skipped-parameter check still applies.
+
+Requirements and lookup:
+
+- **MPI build.** The binary must be built with `NGEN_WITH_MPI` (checked with `ngen --info`).
+  Open MPI is in the devcontainer image. Build with:
+
+  ```sh
+  make -C commands clean                  # MPI changes the compiler to mpicxx
+  make -C commands configure-fortran MPI=ON   # MPI=ON works with any configure-* target
+  make -C commands build                  # also builds partitionGenerator
+  ```
+
+  A build after `clean` recompiles everything. If the compiler dies with
+  `Killed signal terminated program cc1plus`, the container ran out of memory. Use fewer
+  parallel jobs (`make` resumes where it stopped):
+
+  ```sh
+  make -C commands build JOBS=4
+  ```
+
+  Don't use `rebuild` for this: it reconfigures with the default (non-MPI) `configure`.
+- **`partitionGenerator`.** Looked up from `$NGEN_PARTITION_GENERATOR`, then next to the
+  ngen binary, then `PATH`.
+- **`mpirun`.** Looked up from the `mpirun=` argument, then `$NGEN_MPIRUN`, then `mpirun` or
+  `mpiexec` on `PATH`.
+- **Limits.** `N` can't be more than the number of catchments. If `nprocs` and `partition` are
+  both given, they must agree.
+- **Container defaults.** When run as root (the devcontainer), `ngen_bmi` sets
+  `OMPI_ALLOW_RUN_AS_ROOT=1` and `OMPI_ALLOW_RUN_AS_ROOT_CONFIRM=1`. When `N` is more than
+  the CPU count, it sets `OMPI_MCA_rmaps_base_oversubscribe=1`. Values you set yourself win.
 
 **Not supported yet:**
 - input realizations that already have a `catchments` block;

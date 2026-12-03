@@ -1,10 +1,15 @@
 """Runner and RunResult, with a stand-in ngen script."""
 
+import json
+import stat
+import sys
+
 import pandas as pd
 import pytest
 
-from ngen_bmi import NgenRunError, find_ngen
-from ngen_bmi.runner import check_features, ngen_info, required_features, scan_log
+from ngen_bmi import NgenRunError, find_ngen, runner
+from ngen_bmi.runner import (check_features, find_mpirun, find_partition_generator, ngen_info,
+                             partition_count, required_features, scan_log)
 
 LOG = """\
 NGen Framework 0.3.0
@@ -100,3 +105,144 @@ def test_run_validates_first(load, fake_ngen, fake_model, tmp_path):
     with pytest.raises(ValidationError):
         p.run(tmp_path / "run", drop_routing=True)
     assert not (tmp_path / "run/ngen.log").exists()
+
+
+# ------------------------------------------------------------ parallel (MPI) runs
+FAKE_MPIRUN = """\
+#!{python}
+# Stand-in for mpirun: records its argv and Open MPI env, then runs the command once.
+import json, os, subprocess, sys
+rec = {{"argv": sys.argv[1:],
+        "env": {{k: v for k, v in os.environ.items() if k.startswith("OMPI_")}}}}
+with open(os.environ["FAKE_MPIRUN_RECORD"], "w") as fh:
+    json.dump(rec, fh)
+assert sys.argv[1] == "-n"
+sys.exit(subprocess.call(sys.argv[3:]))
+"""
+
+FAKE_PARTITION_GENERATOR = """\
+#!{python}
+# Stand-in for partitionGenerator: cats nex out n '' ''.
+import json, os, sys
+if os.environ.get("FAKE_PG_FAIL"):
+    print("Input error: cannot partition")
+    sys.exit(1)
+n = int(sys.argv[4])
+json.dump({{"partitions": [{{"id": i}} for i in range(n)]}}, open(sys.argv[3], "w"))
+print("Partitioning into", n, "partitions")
+"""
+
+
+def _script(path, text):
+    path.write_text(text.format(python=sys.executable))
+    path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    return path
+
+
+@pytest.fixture
+def mpi(fake_ngen, monkeypatch, tmp_path):
+    """fake ngen reporting NGEN_WITH_MPI, plus fake mpirun and partitionGenerator beside it."""
+    monkeypatch.setenv("FAKE_NGEN_INFO", "  NGEN_WITH_BMI_C: ON\n  NGEN_WITH_BMI_FORTRAN: ON\n"
+                                         "  NGEN_WITH_MPI: ON")
+    mpirun = _script(fake_ngen.parent / "mpirun", FAKE_MPIRUN)
+    _script(fake_ngen.parent / "partitionGenerator", FAKE_PARTITION_GENERATOR)
+    record = tmp_path / "mpirun.json"
+    monkeypatch.setenv("FAKE_MPIRUN_RECORD", str(record))
+    monkeypatch.setenv("NGEN_MPIRUN", str(mpirun))
+    for var in ("OMPI_ALLOW_RUN_AS_ROOT", "OMPI_ALLOW_RUN_AS_ROOT_CONFIRM",
+                "OMPI_MCA_rmaps_base_oversubscribe", "NGEN_PARTITION_GENERATOR"):
+        monkeypatch.delenv(var, raising=False)
+    return lambda: json.loads(record.read_text())
+
+
+def test_parallel_run_generates_partitions_and_uses_mpirun(load, mpi, tmp_path):
+    run = load().run(tmp_path / "run", validate=False, drop_routing=True, nprocs=2)
+    rec = mpi()
+    parts = tmp_path / "run/partitions_2.json"
+    assert rec["argv"][:2] == ["-n", "2"]
+    assert rec["argv"][-1] == str(parts)
+    assert rec["argv"][-2] == str(run.realization)
+    assert partition_count(parts) == 2
+    assert "Partitioning into 2" in (tmp_path / "run/partition.log").read_text()
+    assert run.catchment_ids() == ["cat-1", "cat-2", "cat-3"]
+
+
+def test_parallel_run_reuses_a_partition_file(load, mpi, tmp_path):
+    mine = tmp_path / "mine.json"
+    mine.write_text(json.dumps({"partitions": [{"id": 0}, {"id": 1}, {"id": 2}]}))
+    p = load()
+    p.run(tmp_path / "run", validate=False, drop_routing=True, partition=mine)
+    assert mpi()["argv"][:2] == ["-n", "3"]
+    assert json.loads((tmp_path / "run/partitions_3.json").read_text()) == json.loads(
+        mine.read_text())
+    assert not (tmp_path / "run/partition.log").exists()
+    # The saved copy can be reused to rerun into the same run_dir, which overwrite removes.
+    saved = tmp_path / "run/partitions_3.json"
+    p.run(tmp_path / "run", validate=False, drop_routing=True, partition=saved, overwrite=True)
+    assert json.loads(saved.read_text()) == json.loads(mine.read_text())
+    with pytest.raises(ValueError, match="nprocs=2 but .* has 3 partitions"):
+        p.run(tmp_path / "run2", validate=False, drop_routing=True, nprocs=2, partition=mine)
+
+
+def test_one_process_stays_serial(load, mpi, tmp_path):
+    run = load().run(tmp_path / "run", validate=False, drop_routing=True, nprocs=1)
+    assert not (tmp_path / "mpirun.json").exists()
+    assert not list(run.run_dir.glob("partitions_*.json"))
+
+
+@pytest.mark.parametrize("nprocs,match", [(0, "positive integer"), (2.0, "positive integer"),
+                                          (4, "more than the 3 catchments")])
+def test_bad_nprocs(load, mpi, tmp_path, nprocs, match):
+    with pytest.raises(ValueError, match=match):
+        load().run(tmp_path / "run", validate=False, drop_routing=True, nprocs=nprocs)
+    assert not (tmp_path / "run").exists()
+
+
+def test_parallel_needs_an_mpi_build(load, fake_ngen, tmp_path):
+    with pytest.raises(NgenRunError, match="NGEN_WITH_MPI"):
+        load().run(tmp_path / "run", validate=False, drop_routing=True, nprocs=2)
+
+
+def test_partition_generator_failure_raises(load, mpi, monkeypatch, tmp_path):
+    monkeypatch.setenv("FAKE_PG_FAIL", "1")
+    with pytest.raises(NgenRunError, match="partitionGenerator exited(.|\n)*cannot partition"):
+        load().run(tmp_path / "run", validate=False, drop_routing=True, nprocs=2)
+    assert not (tmp_path / "run/ngen.log").exists()
+
+
+def test_mpi_env_for_root_and_oversubscription(load, mpi, monkeypatch, tmp_path):
+    monkeypatch.setattr(runner.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(runner.os, "cpu_count", lambda: 1)
+    load().run(tmp_path / "run", validate=False, drop_routing=True, nprocs=2)
+    assert mpi()["env"] == {"OMPI_ALLOW_RUN_AS_ROOT": "1", "OMPI_ALLOW_RUN_AS_ROOT_CONFIRM": "1",
+                            "OMPI_MCA_rmaps_base_oversubscribe": "1"}
+
+
+def test_mpi_env_for_a_normal_user(load, mpi, monkeypatch, tmp_path):
+    monkeypatch.setattr(runner.os, "geteuid", lambda: 1000)
+    monkeypatch.setattr(runner.os, "cpu_count", lambda: 8)
+    load().run(tmp_path / "run", validate=False, drop_routing=True, nprocs=2)
+    assert mpi()["env"] == {}
+
+
+def test_find_partition_generator_and_mpirun(mpi, fake_ngen, monkeypatch, tmp_path):
+    assert find_partition_generator(fake_ngen) == fake_ngen.parent / "partitionGenerator"
+    monkeypatch.setenv("NGEN_PARTITION_GENERATOR", str(tmp_path / "missing"))
+    with pytest.raises(FileNotFoundError, match="NGEN_PARTITION_GENERATOR"):
+        find_partition_generator(fake_ngen)
+    assert find_mpirun() == fake_ngen.parent / "mpirun"
+    with pytest.raises(FileNotFoundError, match="mpirun="):
+        find_mpirun(tmp_path / "missing")
+    monkeypatch.delenv("NGEN_MPIRUN")
+    monkeypatch.setenv("PATH", str(fake_ngen.parent))
+    assert find_mpirun() == fake_ngen.parent / "mpirun"
+    monkeypatch.setenv("PATH", str(tmp_path))
+    with pytest.raises(FileNotFoundError, match="no MPI launcher"):
+        find_mpirun()
+
+
+def test_partition_count_rejects_other_json(tmp_path):
+    bad = tmp_path / "bad.json"
+    bad.write_text('{"catchments": []}')
+    with pytest.raises(ValueError, match="not an ngen partition config"):
+        partition_count(bad)

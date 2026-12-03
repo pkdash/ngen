@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -15,8 +16,9 @@ import pandas as pd
 
 from .registry import REPO_ROOT
 
-__all__ = ["NgenRunError", "find_ngen", "ngen_info", "required_features", "check_features",
-           "scan_log", "run_ngen", "RunResult"]
+__all__ = ["NgenRunError", "find_ngen", "find_partition_generator", "find_mpirun", "ngen_info",
+           "required_features", "check_features", "scan_log", "partition_count",
+           "generate_partitions", "run_ngen", "RunResult"]
 
 PathLike = Union[str, Path]
 
@@ -40,23 +42,47 @@ class NgenRunError(RuntimeError):
         self.log = log
 
 
-def find_ngen(ngen: Optional[PathLike] = None) -> Path:
-    """The binary: ``ngen`` argument, then ``$NGEN_BIN``, ``cmake_build/ngen``, ``PATH``."""
-    def usable(p) -> bool:
-        return bool(p) and Path(p).is_file() and os.access(p, os.X_OK)
+def _usable(p) -> bool:
+    return bool(p) and Path(p).is_file() and os.access(p, os.X_OK)
 
-    explicit = [("ngen=", ngen), ("NGEN_BIN", os.environ.get("NGEN_BIN"))]
+
+def _find(what: str, explicit, candidates, hint: str) -> Path:
+    """The first explicit ``(label, value)`` that is set (it must be usable), else a candidate."""
     for label, value in explicit:
         if value:
-            if not usable(value):
-                raise FileNotFoundError(f"ngen binary from {label} not found or not executable: "
-                                        f"{value}")
+            if not _usable(value):
+                raise FileNotFoundError(f"{what} from {label} not found or not executable: {value}")
             return Path(value).resolve()
-    for c in (REPO_ROOT / "cmake_build" / "ngen", shutil.which("ngen")):
-        if usable(c):
+    for c in candidates:
+        if _usable(c):
             return Path(c).resolve()
-    raise FileNotFoundError("no ngen binary: pass ngen=, set NGEN_BIN, build cmake_build/ngen, "
-                            "or put ngen on PATH")
+    raise FileNotFoundError(f"no {what}: {hint}")
+
+
+def find_ngen(ngen: Optional[PathLike] = None) -> Path:
+    """The binary: ``ngen`` argument, then ``$NGEN_BIN``, ``cmake_build/ngen``, ``PATH``."""
+    return _find("ngen binary", [("ngen=", ngen), ("NGEN_BIN", os.environ.get("NGEN_BIN"))],
+                 [REPO_ROOT / "cmake_build" / "ngen", shutil.which("ngen")],
+                 "pass ngen=, set NGEN_BIN, build cmake_build/ngen, or put ngen on PATH")
+
+
+def find_partition_generator(ngen: Path) -> Path:
+    """``$NGEN_PARTITION_GENERATOR``, then ``partitionGenerator`` next to ``ngen``, then ``PATH``.
+
+    CMake builds it in the same directory as ngen (target ``partitionGenerator``).
+    """
+    return _find("partitionGenerator",
+                 [("NGEN_PARTITION_GENERATOR", os.environ.get("NGEN_PARTITION_GENERATOR"))],
+                 [Path(ngen).parent / "partitionGenerator", shutil.which("partitionGenerator")],
+                 "set NGEN_PARTITION_GENERATOR, build it next to ngen (make -C commands build "
+                 "TARGETS=\"ngen partitionGenerator\"), put it on PATH, or pass partition=")
+
+
+def find_mpirun(mpirun: Optional[PathLike] = None) -> Path:
+    """``mpirun`` argument, then ``$NGEN_MPIRUN``, then ``mpirun`` or ``mpiexec`` on ``PATH``."""
+    return _find("MPI launcher", [("mpirun=", mpirun), ("NGEN_MPIRUN", os.environ.get("NGEN_MPIRUN"))],
+                 [shutil.which("mpirun"), shutil.which("mpiexec")],
+                 "install MPI (openmpi-bin), pass mpirun= or set NGEN_MPIRUN")
 
 
 @lru_cache(maxsize=None)
@@ -117,16 +143,65 @@ def _tail(path: Path, n: int = 50) -> str:
         return "".join(deque(fh, maxlen=n))
 
 
+def partition_count(path: PathLike) -> int:
+    """How many partitions (and so MPI ranks) a partition config defines."""
+    try:
+        with open(path) as fh:
+            parts = json.load(fh)["partitions"]
+    except (OSError, ValueError, KeyError, TypeError) as err:
+        raise ValueError(f"{path} is not an ngen partition config: {err}") from err
+    if not isinstance(parts, list) or not parts:
+        raise ValueError(f"{path} has no partitions")
+    return len(parts)
+
+
+def generate_partitions(generator: Path, hydrofabric, out_path: Path, nprocs: int,
+                        log_path: Path, timeout: Optional[float] = None) -> Path:
+    """Split the whole hydrofabric into ``nprocs`` partitions with ngen's partitionGenerator."""
+    cmd = [str(generator), str(hydrofabric.catchments), str(hydrofabric.nexus), str(out_path),
+           str(nprocs), "", ""]
+    with open(log_path, "w") as log:
+        log.write("$ " + " ".join(cmd) + "\n")
+        log.flush()
+        proc = subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT, timeout=timeout)
+    if proc.returncode != 0 or not Path(out_path).is_file():
+        raise NgenRunError(f"partitionGenerator exited with status {proc.returncode}; last lines "
+                           f"of {log_path}:\n" + _tail(log_path), log_path)
+    return Path(out_path)
+
+
+def _mpi_env(nprocs: int) -> Dict[str, str]:
+    """Open MPI settings a container run needs; other MPI implementations ignore them."""
+    env = dict(os.environ)
+    if hasattr(os, "geteuid") and os.geteuid() == 0:     # the devcontainer runs as root
+        env.setdefault("OMPI_ALLOW_RUN_AS_ROOT", "1")
+        env.setdefault("OMPI_ALLOW_RUN_AS_ROOT_CONFIRM", "1")
+    if nprocs > (os.cpu_count() or 1):
+        env.setdefault("OMPI_MCA_rmaps_base_oversubscribe", "1")
+    return env
+
+
 def run_ngen(ngen: Path, hydrofabric, realization_path: Path, log_path: Path, cwd: Path,
-             timeout: Optional[float] = None) -> None:
-    """Run ngen on every catchment and nexus; output and errors go to ``log_path``."""
+             timeout: Optional[float] = None, *, nprocs: Optional[int] = None,
+             partition: Optional[Path] = None, mpirun: Optional[PathLike] = None) -> None:
+    """Run ngen on every catchment and nexus; output and errors go to ``log_path``.
+
+    With ``nprocs > 1`` ngen runs under ``mpirun -n nprocs`` with the partition
+    config ``partition``; the output of every rank goes to the same log.
+    """
     cmd = [str(ngen), str(hydrofabric.catchments), "all", str(hydrofabric.nexus), "all",
            str(realization_path)]
+    env = None
+    if nprocs is not None and nprocs > 1:
+        if partition is None:
+            raise ValueError("a parallel run needs a partition config")
+        cmd = [str(find_mpirun(mpirun)), "-n", str(nprocs)] + cmd + [str(partition)]
+        env = _mpi_env(nprocs)
     with open(log_path, "w") as log:
         log.write("$ " + " ".join(cmd) + f"\n# cwd: {cwd}\n")
         log.flush()
         proc = subprocess.run(cmd, cwd=str(cwd), stdout=log, stderr=subprocess.STDOUT,
-                              timeout=timeout)
+                              timeout=timeout, env=env)
     if proc.returncode != 0:
         raise NgenRunError(f"ngen exited with status {proc.returncode}; last lines of {log_path}:\n"
                            + _tail(log_path), log_path)
