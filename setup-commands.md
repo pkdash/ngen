@@ -262,6 +262,10 @@ See [tools/ngen-bmi/README.md](tools/ngen-bmi/README.md).
 - Tests: task **Build test_unit (CMake)** / `make -C commands build-tests`, then
   `./cmake_build/test/test_unit`. For one suite: `make -C commands build-test TARGET=test_partition`.
 - `commands/Makefile` holds the CMake flags; the VS Code tasks only call it. Change flags there.
+- `c++: fatal error: Killed signal terminated program cc1plus` means the container ran out of
+  memory, because `JOBS` defaults to one compile per CPU. Rerun with fewer jobs, e.g.
+  `make -C commands build JOBS=4`, which picks up where it stopped. See
+  [Troubleshooting #10](ngen-vscode-dev-setup.md#10-build-fails-with-c-fatal-error-killed-signal-terminated-program-cc1plus).
 - With the Fortran configure, build the `ngen` target only — `test_bmi_fortran` does not compile
   (pre-existing; see [the caveat](ngen-vscode-dev-setup.md#bmi-fortran--noah-owp-modular)).
 - Running a Python-enabled `ngen` needs `source .venv-linux/bin/activate` first; CMake binds to the
@@ -270,6 +274,9 @@ See [tools/ngen-bmi/README.md](tools/ngen-bmi/README.md).
   [.vscode/launch.json](.vscode/launch.json).
 - The BMI wrapper tooling installs into the same `.venv-linux`, but is never imported by
   the `ngen` binary — it is a developer aid, not part of any build.
-- Not covered here: MPI. The optional `NGEN_WITH_EXTERN_SMP` and
+- MPI: add `MPI=ON` to any configure target after a `clean` (e.g. `make -C commands clean &&
+  make -C commands configure-fortran MPI=ON && make -C commands build`). `ngen_bmi` runs it with
+  `Project.run(..., nprocs=N)`. See `ngen-vscode-dev-setup.md`.
+- The optional `NGEN_WITH_EXTERN_SMP` and
   `NGEN_WITH_EXTERN_SFT` runtime integrations are separate from building their
   native libraries for Python introspection.

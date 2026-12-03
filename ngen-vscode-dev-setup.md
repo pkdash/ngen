@@ -88,7 +88,8 @@ is fast and reliable. It does **not** by default enable:
 - **BMI-Fortran / Noah-OWP-Modular** — `NGEN_WITH_BMI_FORTRAN=OFF` by default, though `gfortran` *is*
   installed, so this one needs no image changes to enable — see
   [BMI-Fortran / Noah-OWP-Modular](#bmi-fortran--noah-owp-modular).
-- **MPI / distributed processing** — `NGEN_WITH_MPI=OFF`. No MPI runtime is installed in the image.
+- **MPI / distributed processing** — `NGEN_WITH_MPI=OFF` by default. Open MPI is in the image, so
+  turning it on needs no image changes. See [MPI / distributed processing](#mpi--distributed-processing).
 - **macOS-native (non-Docker) debugging** — this guide is Docker/gdb-only. If you'd rather build
   directly on macOS with lldb, see `INSTALL.md` instead; nothing here prevents that, it's just not
   what `.vscode/launch.json` is wired up for.
@@ -319,15 +320,25 @@ interpreter present at configure time, so activate the same venv yourself
 
 ### MPI / distributed processing
 
-Not installed in the default image. Add to `.devcontainer/Dockerfile`'s apt-get list:
+`openmpi-bin` and `libopenmpi-dev` are in `.devcontainer/Dockerfile`'s apt-get list. Images built
+before they were added need one rebuild (Command Palette → **"Dev Containers: Rebuild
+Container"**). Add `MPI=ON` to any configure target, starting from a clean build dir, because MPI
+changes the compiler to `mpicxx`:
 
-```text
-libopenmpi-dev openmpi-bin openmpi-common
+```sh
+make -C commands clean
+make -C commands configure-fortran MPI=ON
+make -C commands build          # also builds cmake_build/partitionGenerator; add JOBS=4 if
+                                # the compiler is "Killed" (Troubleshooting #10)
 ```
 
-Rebuild the container (Command Palette → **"Dev Containers: Rebuild Container"**), then configure
-with `-DNGEN_WITH_MPI:BOOL=ON` and an explicit partition config
-(see `doc/DISTRIBUTED_PROCESSING.md`).
+Don't use `rebuild` here: it reconfigures with the default, non-MPI `configure`. Check the result
+with `cmake_build/ngen --info`, which should show `NGEN_WITH_MPI: ON`.
+
+To run it from Python, use `Project.run(run_dir, nprocs=N)` in `tools/ngen-bmi`. It generates the
+partition config and launches `mpirun`, and the container runs as root, so it sets Open MPI's
+run-as-root variables. To run by hand, see `doc/DISTRIBUTED_PROCESSING.md`. As root, you need
+`mpirun --allow-run-as-root`.
 
 ### BMI-Fortran / Noah-OWP-Modular
 
@@ -682,6 +693,29 @@ failing cleanly.
 mixed a host-built library with a container-built wrapper (or vice versa), this shouldn't happen. If
 it does, `make -C commands build-noah-lib` again, then reinstall the wrapper with
 `make -C commands install-bmi-wrappers FORCE=1`.
+
+### 10. Build fails with `c++: fatal error: Killed signal terminated program cc1plus`
+
+**Cause**: The container ran out of memory and the kernel killed the compiler. It is not a code
+error. The `make` targets compile `JOBS` files at once, and `JOBS` defaults to `nproc`, the
+number of CPUs the Docker VM gives the container. A Debug ngen compile with Boost can take
+1–1.5 GB of RAM per job, so on a machine with many cores, `JOBS` compilers at once can exceed the
+Docker memory limit (for example, 16 jobs need up to ~24 GB, more than Docker Desktop's default
+limit of about half the host's RAM). Other running containers use the same memory. A full build
+after `make -C commands clean`, for example when switching to `MPI=ON`, is when this is most
+likely.
+
+**Solution**: Build with fewer parallel jobs. `make` resumes where it stopped:
+
+```sh
+make -C commands build JOBS=4
+```
+
+If it is still killed, use `JOBS=2`. A rule of thumb is one job per 1.5–2 GB of memory the
+container has. `JOBS` works with every target that compiles (`build`,
+`build-tests`, `build-test`, `build-*-lib`, `setup-ewts`). To use more jobs, raise the memory in
+Docker Desktop (Settings → Resources → Memory), or stop other containers while building.
+`docker info --format '{{.NCPU}} CPUs, {{.MemTotal}} bytes'` shows what the container gets.
 
 ---
 

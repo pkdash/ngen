@@ -24,6 +24,8 @@ ROOT          := $(abspath $(dir $(MAKEFILE_PATH))..)
 
 BUILD_DIR    := cmake_build
 CACHE        := $(ROOT)/$(BUILD_DIR)/CMakeCache.txt
+# Parallel compiles. nproc can exceed what Docker Desktop's memory allows
+# ("Killed signal terminated program cc1plus"); then pass e.g. JOBS=4.
 JOBS         ?= $(shell nproc 2>/dev/null || echo 4)
 
 # Overridable from the environment, exactly as the tasks do.
@@ -75,6 +77,12 @@ WORKDIR      ?=
 #     make -C commands build TARGETS="ngen bmiuebcxx surfacebmi"
 TARGETS      ?= ngen testbmicppmodel
 
+# MPI=ON builds the MPI-enabled ngen with any configure-* target, e.g.
+#     make -C commands clean && make -C commands configure-fortran MPI=ON && make -C commands build
+# Start from a clean build dir: MPI swaps the compiler to mpicxx (CMakeLists.txt).
+# ngen_bmi's Project.run(nprocs=N) then runs it under mpirun.
+MPI          ?= OFF
+
 # ---------------------------------------------------------------------------
 # Shared CMake flags
 # ---------------------------------------------------------------------------
@@ -85,7 +93,7 @@ COMMON_FLAGS := -DCMAKE_BUILD_TYPE=Debug \
                 -DNGEN_WITH_NETCDF:BOOL=ON \
                 -DNGEN_WITH_SQLITE:BOOL=ON \
                 -DNGEN_WITH_UDUNITS:BOOL=ON \
-                -DNGEN_WITH_MPI:BOOL=OFF
+                -DNGEN_WITH_MPI:BOOL=$(MPI)
 
 # Works around two bugs in extern/ueb-bmi's own CMakeLists.txt that otherwise
 # break NetCDF detection when NGEN_WITH_NETCDF is on.
@@ -139,6 +147,7 @@ help:
 	@echo "  setup-ewts          Build+install EWTS to $(EWTS_PREFIX)                      [UEB]"
 	@echo
 	@echo "Configure (all share one $(BUILD_DIR); run 'clean' before switching):"
+	@echo "  (add MPI=ON to any configure target for the MPI-enabled ngen; Open MPI is in the image)"
 	@echo "  configure           Default, CI-matched lean build"
 	@echo "  configure-python    + BMI-C and embedded Python (turns routing on)   needs: setup-venv"
 	@echo "  configure-fortran   + BMI-C and BMI-Fortran / Noah-OWP-Modular"
@@ -146,7 +155,9 @@ help:
 	@echo "  configure-all       Everything above at once           needs: all three setup targets"
 	@echo
 	@echo "Build:"
-	@echo "  build               Configure if needed, then build TARGETS (default: $(TARGETS))"
+	@echo "  build               Configure if needed, then build TARGETS (default: $(TARGETS)) and partitionGenerator"
+	@echo "                        JOBS=N sets parallel compiles (default: nproc = $(JOBS)); use JOBS=4 if"
+	@echo "                        the compiler is 'Killed' (out of memory)"
 	@echo "  build-tests         Build test_unit and test_geopackage"
 	@echo "  build-test          Build one target: make -C commands build-test TARGET=test_partition"
 	@echo "  clean               Remove $(BUILD_DIR)"
@@ -276,8 +287,9 @@ configure-ueb:
 	    $(UEB_FLAGS)
 
 # Every model component this image supports at once. Uses the compiled Boost
-# since UEB needs it, and that install serves the rest too. Not included: MPI
-# (no runtime in the image) and SMP/SoilFreezeThaw (untested here).
+# since UEB needs it, and that install serves the rest too. MPI stays opt-in
+# (MPI=ON), as with every configure target. Not included: SMP/SoilFreezeThaw
+# (untested here).
 .PHONY: configure-all
 configure-all:
 	$(require_venv)
@@ -311,7 +323,7 @@ show-config:
 .PHONY: build
 build: | $(CACHE)
 	@$(MAKE) -s -f $(MAKEFILE_PATH) show-config
-	cd $(ROOT) && cmake --build $(BUILD_DIR) --target $(TARGETS) -- -j $(JOBS)
+	cd $(ROOT) && cmake --build $(BUILD_DIR) --target $(TARGETS) partitionGenerator -- -j $(JOBS)
 
 .PHONY: build-tests
 build-tests: | $(CACHE)

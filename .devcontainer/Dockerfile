@@ -16,6 +16,12 @@ ENV DEBIAN_FRONTEND=noninteractive
 # build takes the shim's NGEN_IS_MAIN_PROJECT branch and never looks for
 # netcdff, but ngen's CI installs it unconditionally on Linux, so that path is
 # the better-tested one.
+#
+# openmpi-bin and libopenmpi-dev are there so an MPI ngen
+# (`make -C commands configure-<x> MPI=ON`) builds and runs without an image
+# rebuild; ngen_bmi's Project.run(nprocs=N) launches it with mpirun. The image
+# runs as root, which Open MPI refuses unless OMPI_ALLOW_RUN_AS_ROOT(_CONFIRM)
+# are set; ngen_bmi sets them for its own runs.
 # ---------------------------------------------------------------------------
 RUN apt-get update && apt-get install -y --no-install-recommends \
         build-essential \
@@ -38,6 +44,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         python3-venv \
         python3-dev \
         python3-pip \
+        openmpi-bin \
+        libopenmpi-dev \
     && rm -rf /var/lib/apt/lists/*
 
 # ---------------------------------------------------------------------------
