@@ -25,7 +25,8 @@ make -C commands install-ngen-bmi    # bmi_setup (pkdash/BMI) and ngen_bmi, edit
   [Parallel runs (MPI)](#parallel-runs-mpi).
 - **Missing wrappers.** `install-bmi-wrappers` skips any wrapper whose native library is missing
   and tells you which `build-*-lib` target to run. With `build` done first, CFE, Noah-OWP and
-  PET install. Ignore the skips for models you don't use.
+  PET install. SMP and SFT need `build-smp-lib` and `build-sft-lib` unless your configure turned
+  them on. Ignore the skips for models you don't use.
 - **Activate the venv.** Every package above goes into `.venv-linux`, and the Make targets call
   its interpreter directly. To run your own Python (a script, `python -m pytest`, a REPL),
   activate it first, from the repo root:

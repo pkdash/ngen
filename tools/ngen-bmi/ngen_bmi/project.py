@@ -428,9 +428,22 @@ class Project:
         return glob, per
 
     def _length(self, module: Module, param: Parameter, configs: Sequence[Path]) -> Optional[int]:
+        """The parameter's length in ``configs``, or None for any length.
+
+        A string ``length`` names a config key. Usually its value is the count
+        (Noah's ``nsoil``). When it is the parameter's own ``config_key`` (SMP's
+        per-layer ``soil_params.smcmax``), the count is the number of values
+        already there, since the model takes its layer count from that list.
+        """
         if param.length is None or isinstance(param.length, int):
             return param.length
-        lengths = {int(float(module.read_config(p).get(param.length))) for p in configs}
+
+        def count(path: Path) -> int:
+            text = module.read_config(path).get(param.length)
+            if param.length == param.config_key:
+                return len([x for x in text.split(",") if x.strip()])
+            return int(float(text))
+        lengths = {count(p) for p in configs}
         if len(lengths) != 1:
             raise ValueError(f"{module.key}: {param.name} has length {param.length!r}, which "
                              f"differs between catchments ({sorted(lengths)}); set it per catchment")
@@ -438,24 +451,35 @@ class Project:
 
     def _expand(self, module: Module, change: Change, configs: Sequence[Path]):
         """The model_params value: a full-length list when the parameter has length > 1."""
-        n = self._length(module, change.param, configs)
-        value = change.value
+        return self._fit(module, change.param, change.value, configs)
+
+    def _fit(self, module: Module, param: Parameter, value, configs: Sequence[Path]):
+        """``value`` at the parameter's length in ``configs``: a number fills every element."""
+        n = self._length(module, param, configs)
         if n is None or (n == 1 and not isinstance(value, list)):
             return value
         if isinstance(value, list):
             if len(value) != n:
-                raise ValueError(f"{module.key}: {change.name} has {n} element(s); got {len(value)}")
+                raise ValueError(f"{module.key}: {param.name} has {n} element(s); got {len(value)}")
             return value
         return [value] * n
 
     def _rewrite(self, module: Module, src: Path, dest: Path, edits: Dict[str, Any],
                  creatable: Iterable[str] = ()) -> Path:
-        """Copy ``src`` to ``dest`` with ``edits``; keys in ``creatable`` may be appended."""
+        """Copy ``src`` to ``dest`` with ``edits``; keys in ``creatable`` may be appended.
+
+        A parameter whose length is counted from its own config value (SMP's
+        ``smcmax``) is fitted to ``src`` first, so the layer count never changes.
+        """
         if not src.is_file():
             raise FileNotFoundError(f"{module.key}: config file not found: {src}")
         cfg = module.read_config(src)
         creatable = set(creatable)
+        counted = {p.config_key: p for p in module.catalog
+                   if p.config_key and p.length == p.config_key}
         for key, value in edits.items():
+            if key in counted and key in cfg:
+                value = self._fit(module, counted[key], value, [src])
             if key in creatable and key not in cfg:
                 cfg.set(key, value, create=True)
                 continue

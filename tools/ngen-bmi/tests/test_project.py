@@ -15,11 +15,13 @@ from ngen_bmi.registry import keys_for_model_type, load_registry
 
 
 # ------------------------------------------------------------------ registry and lookup
-def test_registry_links_the_four_models_to_bmi_setup():
+def test_registry_links_the_cataloged_models_to_bmi_setup():
+    keys = ("cfe", "noah", "pet", "topmodel", "smp", "sft")
     reg = load_registry()
-    assert {k: reg[k].get("bmi_setup_key") for k in ("cfe", "noah", "pet", "topmodel")} == \
-        {"cfe": "cfe", "noah": "noah", "pet": "pet", "topmodel": "topmodel"}
+    assert {k: reg[k].get("bmi_setup_key") for k in keys} == {k: k for k in keys}
     assert keys_for_model_type("PET", reg) == ["pet"]          # case-insensitive
+    assert keys_for_model_type("bmi_smp", reg) == ["smp"]
+    assert keys_for_model_type("bmi_sft", reg) == ["sft"]
     assert keys_for_model_type("bmi_c++_sloth", reg) == []
 
 
@@ -290,6 +292,74 @@ def test_config_default_appends_a_missing_key(load, tmp_path):
     run = tmp_path / "run"
     p.write(run)
     assert (run / "configs/cfe/cat-3_cfe.txt").read_text().endswith("giuh_ordinates=0.6,0.4\nK_lf=0.05\n")
+
+
+def test_smp_and_sft_parameters_edit_their_configs(load, tmp_path, project_dir):
+    from conftest import _module
+    (project_dir / "smp").mkdir()
+    (project_dir / "sft").mkdir()
+    for c in CATS:
+        (project_dir / "smp" / f"{c}.txt").write_text(
+            "soil_params.smcmax=0.45,0.47,0.46\nsoil_params.b=5.25\nsoil_params.satpsi=0.355\n"
+            "soil_z=0.1,0.3,1.0\nsoil_storage_model=layered\n")
+        (project_dir / "sft" / f"{c}.txt").write_text(
+            "soil_params.smcmax=0.439[m/m]\nsoil_params.b=5.25[]\nsoil_params.satpsi=0.355[m]\n"
+            "soil_params.quartz=0.4[]\nsoil_z=0.1,0.4,1.0,2.0[m]\n")
+    real = json.loads((project_dir / "realization.json").read_text())
+    real["global"]["formulations"][0]["params"]["modules"] += [
+        _module("bmi_c++", "bmi_smp", "./smp/{{id}}.txt"),
+        _module("bmi_c++", "bmi_sft", "./sft/{{id}}.txt")]
+    p = load(real)
+    smp, sft = p.module("smp"), p.module("sft")
+    smp.set(smcmax=[0.40, 0.41, 0.42], satpsi=0.3)
+    sft.set(quartz=0.6, b=4.5, catchments=["cat-2"])
+    assert {c.route for m in (smp, sft) for c in m.changes} == {INIT_CONFIG}
+    run = tmp_path / "run"
+    out = read_json(p.write(run))
+    assert "model_params" not in module_params(out["global"], "bmi_smp")
+    assert (run / "configs/smp/cat-1.txt").read_text().startswith(
+        "soil_params.smcmax=0.4,0.41,0.42\nsoil_params.b=5.25\nsoil_params.satpsi=0.3\n")
+    sft2 = (run / "configs/sft/cat-2.txt").read_text()
+    assert "soil_params.b=4.5[]\n" in sft2 and "soil_params.quartz=0.6[]\n" in sft2
+    assert (run / "configs/sft/cat-1.txt").read_text() == (project_dir / "sft/cat-1.txt").read_text()
+    sft.set(bottom_boundary_temp=273.0)                    # absent: appended from config_default
+    p.write(tmp_path / "run2")
+    assert (tmp_path / "run2/configs/sft/cat-1.txt").read_text().endswith("bottom_boundary_temp=273.0\n")
+
+
+def _smp_project(load, project_dir, layers):
+    """A realization with one SMP module; ``layers`` maps catchment -> smcmax values."""
+    from conftest import _module
+    (project_dir / "smp").mkdir()
+    for c in CATS:
+        values = ",".join(str(v) for v in layers[c])
+        (project_dir / "smp" / f"{c}.txt").write_text(
+            f"soil_params.smcmax={values}\nsoil_params.b=5.25\nsoil_params.satpsi=0.355\n")
+    real = json.loads((project_dir / "realization.json").read_text())
+    real["global"]["formulations"][0]["params"]["modules"].append(
+        _module("bmi_c++", "bmi_smp", "./smp/{{id}}.txt"))
+    return load(real)
+
+
+def test_counted_length_fills_each_catchments_layers(load, tmp_path, project_dir):
+    p = _smp_project(load, project_dir,
+                     {"cat-1": [0.45, 0.47, 0.46], "cat-2": [0.45, 0.47, 0.46], "cat-3": [0.439]})
+    assert load_catalog("smp")["smcmax"].length == "soil_params.smcmax"
+    p.module("smp").set(smcmax=0.4)
+    run = tmp_path / "run"
+    p.write(run)
+    assert (run / "configs/smp/cat-1.txt").read_text().startswith("soil_params.smcmax=0.4,0.4,0.4\n")
+    assert (run / "configs/smp/cat-3.txt").read_text().startswith("soil_params.smcmax=0.4\n")
+
+
+def test_counted_length_rejects_a_list_of_the_wrong_length(load, tmp_path, project_dir):
+    p = _smp_project(load, project_dir,
+                     {"cat-1": [0.45, 0.47, 0.46], "cat-2": [0.45, 0.47, 0.46], "cat-3": [0.439]})
+    p.module("smp").set(smcmax=[0.40, 0.41, 0.42], catchments=["cat-1"])
+    p.write(tmp_path / "ok")
+    p.module("smp").set(smcmax=[0.40, 0.41])
+    with pytest.raises(ValueError, match="smcmax has 3 element\\(s\\); got 2"):
+        p.write(tmp_path / "bad")
 
 
 def test_single_module_shared_config(load, tmp_path, project_dir):

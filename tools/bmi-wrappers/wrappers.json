@@ -97,6 +97,7 @@
     "distribution": "pymt_sft",
     "import_path": "pymt_sft",
     "class_name": "SFT",
+    "bmi_setup_key": "sft",
     "lib_file": "extern/SoilFreezeThaw/cmake_build/libsftbmi.so",
     "build_env": {
       "SFT_ROOT": "extern/SoilFreezeThaw/SoilFreezeThaw",
@@ -113,6 +114,7 @@
     "distribution": "pymt_smp",
     "import_path": "pymt_smp",
     "class_name": "SMP",
+    "bmi_setup_key": "smp",
     "lib_file": "extern/SoilMoistureProfiles/cmake_build/libsmpbmi.so",
     "build_env": {
       "SMP_ROOT": "extern/SoilMoistureProfiles/SoilMoistureProfiles",
