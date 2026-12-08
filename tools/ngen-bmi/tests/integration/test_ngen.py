@@ -89,10 +89,10 @@ def base(runs):
                                         ("maxsmc", 0.40)])
 def test_cfe_model_params_equal_config_edit(runs, base, name, value):
     a = load()
-    a.module("cfe").set(**{name: value})
-    assert a.changes[0].route == MODEL_PARAMS
+    a.module("cfe").set(route=MODEL_PARAMS, **{name: value})
     b = load()
-    b.module("cfe").set(route=INIT_CONFIG, **{name: value})
+    b.module("cfe").set(**{name: value})
+    assert b.changes[0].route == INIT_CONFIG                # the default when there is a key
     ra, rb = results(a, runs / f"{name}_mp"), results(b, runs / f"{name}_cfg")
     assert identical(ra, rb), f"model_params vs config edit: worst rel {worst_rel(ra, rb):.3g}"
     assert not identical(ra, base), f"{name}={value} had no effect"
@@ -266,9 +266,10 @@ def load_topmodel(run_file: Path) -> Project:
 def test_topmodel_model_params_equal_config_edit(runs, topmodel_run_file, name, value):
     base_tm = results(load_topmodel(topmodel_run_file), runs / "tm_base")
     a = load_topmodel(topmodel_run_file)
-    a.module("topmodel").set(**{name: value})
+    a.module("topmodel").set(route=MODEL_PARAMS, **{name: value})
     b = load_topmodel(topmodel_run_file)
-    b.module("topmodel").set(route=INIT_CONFIG, **{name: value})
+    b.module("topmodel").set(**{name: value})
+    assert b.changes[0].route == INIT_CONFIG
     ra, rb = results(a, runs / f"tm_{name}_mp"), results(b, runs / f"tm_{name}_cfg")
     assert identical(ra, rb), f"worst rel {worst_rel(ra, rb):.3g}"
     assert not identical(ra, base_tm), f"{name}={value} had no effect"

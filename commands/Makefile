@@ -563,7 +563,9 @@ bmi-io:
 
 # Where bmi_setup comes from. Default: pkdash/BMI at BMI_SETUP_REF. A directory
 # (a local pkdash/BMI checkout's bmi_setup/) is installed editable, and its own
-# tests then join test-ngen-bmi.
+# tests then join test-ngen-bmi. A git source is always reinstalled: pip treats
+# the same URL at the same version as satisfied and would keep an old commit
+# of the branch.
 # TODO: point BMI_SETUP_REF at the release tag once pkdash/BMI tags bmi_setup.
 BMI_SETUP_REF ?= add-bmi-setup
 BMI_SETUP     ?= git+https://github.com/pkdash/BMI.git@$(BMI_SETUP_REF)\#subdirectory=bmi_setup
@@ -574,6 +576,8 @@ install-ngen-bmi:
 	@cd $(ROOT) && \
 	if [ -d "$(BMI_SETUP)" ]; then src=(-e "$(BMI_SETUP)"); else src=("bmi-setup @ $(BMI_SETUP)"); fi && \
 	$(VENV)/bin/pip install "numpy<2.0" "$${src[@]}" && \
+	if [ ! -d "$(BMI_SETUP)" ]; then \
+	    $(VENV)/bin/pip install --force-reinstall --no-deps "$${src[@]}"; fi && \
 	$(VENV)/bin/pip install "numpy<2.0" -e "tools/ngen-bmi[test]" && \
 	$(VENV)/bin/python -c "import bmi_setup, ngen_bmi; print('bmi_setup and ngen_bmi', ngen_bmi.__version__, 'installed')"
 

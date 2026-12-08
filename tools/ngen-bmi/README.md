@@ -159,10 +159,10 @@ p = Project.load("data/gauge_01073000/example_bmi_multi_realization_config_w_rou
 p.modules()                                    # {registry key: model_type_name}; keys for p.module()
 cfe = p.module("cfe")                          # found through wrappers.json realization_model_types
 cfe.parameters()                               # DataFrame: catalog plus live values, route per parameter
-cfe.set(satdk=2.0e-5, b=8.0)                   # every catchment, via model_params
-cfe.set(refkdt=3.0, catchments=["cat-11223"])  # one catchment (a catchments.<id> override)
-cfe.set(max_gw_storage=0.02)                   # catalog says "differs": edits the config files
-p.module("noah").set(SMCMAX=0.40)              # written as one value per soil layer (nsoil)
+cfe.set(satdk=2.0e-5, b=8.0)                   # every catchment: edits copies of the config files
+cfe.set(refkdt=3.0, catchments=["cat-11223"])  # one catchment
+cfe.set(max_gw_storage=0.02)
+p.module("noah").set(SMCMAX=0.40)              # no config key: model_params, one value per soil layer
 p.module("pet").set(zero_plane_displacement_height_m=0.001)   # PET is config-only
 
 run = p.run("runs/exp1", drop_routing=True)    # validate, write, run ngen
@@ -181,33 +181,53 @@ Each `set()` call reaches ngen by one of two **routes**:
   the value is edited in the copies. The realization's `init_config` points at the copies, so
   the model reads the new value during `initialize()`. The original config files are not changed.
 
-### Why both routes exist
+### Which route a parameter takes
+
+A parameter with a config key in the catalog is **edited in the config** (`init_config`). That
+is how the model is meant to be configured: it reads the value during `initialize()` and
+computes everything that depends on it. `validate()` then opens the wrapper on the edited config
+and reads the value back through BMI, which catches a catalog whose `config_key` is wrong.
+
+`model_params` is used only when there is no config edit to make:
+
+- the parameter has no config key (Noah-OWP's soil and vegetation parameters come from its
+  `.TBL` tables, which ngen_bmi does not edit);
+- or the first catchment's config has no line for the key and the catalog gives no
+  `config_default` for it (CFE's `K_lf` in configs that leave it out). With a
+  `config_default`, the model reads the key with a default, so ngen_bmi appends the line instead.
 
 Setting a parameter after `initialize()` does not always give the same results as setting it in
-the config file. Some models compute other quantities from a parameter during `initialize()`, and
-a later `SetValue` does not update them. The parameter catalog (in `tools/bmi-wrappers`) records
-what the equivalence tests found for each parameter, and `set()` chooses the route from that
-status:
+the config file: some models compute other quantities from a parameter during `initialize()`, and
+a later `SetValue` does not update them (CFE's `max_gw_storage`; LASAM ignores `SetValue`
+unless its config says `calib_params=true`). That is why the config comes first. For the
+`model_params` route, the catalog status (from the `bmi_setup` equivalence tests) still matters:
 
-| Catalog status | What the tests found | Route |
+| Catalog status | What the tests found | `model_params` route |
 |---|---|---|
-| `equivalent` | `SetValue` after `initialize()` gives results bit-identical to a config edit | `model_params` |
-| `unexercised` | Compared, but changing the value had no visible effect in the test | `model_params`; `validate()` warns |
-| `untested` | The BMI path works but was never compared with a config edit | `model_params`; `validate()` warns |
-| `differs` | `SetValue` after `initialize()` gives different results from a config edit | `init_config` |
-| `none` | The parameter is not a BMI variable and can only be set in the config file (all PET parameters, for example) | `init_config` |
+| `equivalent` | `SetValue` after `initialize()` gives results bit-identical to a config edit | used |
+| `unexercised` | Compared, but changing the value had no visible effect in the test | used; `validate()` warns |
+| `untested` | The BMI path works but was never compared with a config edit | used; `validate()` warns |
+| `differs` | `SetValue` after `initialize()` gives different results from a config edit | only when forced; `validate()` warns |
+| `none` | Not a BMI variable; config file only (all PET parameters, for example) | never |
 
-If a parameter is `differs` and the catalog gives no config key for it, `set()` raises
-`NotSettable`.
+If neither route is possible (a config-only parameter whose key is missing from the config, or a
+`differs` parameter with no config key), `set()` raises `NotSettable`.
+
+If the input realization already sets the parameter in `model_params` (NGIAB's calibrated
+realizations set CFE's `b`, `satdk`, `max_gw_storage` and others this way), ngen would apply that
+value after `initialize()` and undo the config edit. The realization ngen_bmi writes therefore
+leaves that entry out, `write()` warns (`ValidationWarning`), and `changes.json` records the
+removed value as `replaced_model_params`.
 
 `cfe.parameters()` shows the catalog status and the chosen route for each parameter.
 
 ### Forcing a route
 
-Pass `route="model_params"` or `route="init_config"` to `set()` to override the catalog's choice:
+Pass `route="model_params"` or `route="init_config"` to `set()` to override the default:
 
 ```python
-cfe.set(max_gw_storage=0.02, route="model_params")   # catalog says "differs"
+cfe.set(satdk=2.0e-5, route="model_params")          # SetValue after initialize; "equivalent"
+cfe.set(max_gw_storage=0.02, route="model_params")   # catalog says "differs": validate() warns
 ```
 
 The override must be possible, or `set()` raises `NotSettable`:
@@ -305,7 +325,7 @@ catalog or the library as described below.
 | Model | Issue | Ticket | Effect here | When the fix lands |
 |---|---|---|---|---|
 | TOPMODEL | `get_var_nbytes` reports `nstep` items for the 8 calibration parameters, so the wrapper's `get_value`/`set_value` overrun them in stand-alone mode. ngen's framework mode is not affected. | [`topmodel-issue-ticket.md`](../../topmodel-issue-ticket.md) | The wrapper needs a fixed `libtopmodelbmi.so`. With an unfixed one, the wrapper test fails `CatalogMismatch` (950 elements per parameter). Until then, put a fixed library first with `LD_LIBRARY_PATH=<dir> make -C commands test-ngen-bmi`. | Move the `extern/topmodel/topmodel` pointer to the fix, or backport it to ngen's pin `a4cb3ba` (upstream `master` needs Boost ≥ 1.86), then `build-topmodel-lib` and reinstall `pymt_topmodel`. |
-| CFE | `Set_value` checks for the name `storage_max_m` instead of `max_gw_storage`, so changing `max_gw_storage` after `initialize` does not rescale the initial groundwater storage. | [`cfe-issue-ticket.md`](../../cfe-issue-ticket.md) | The `bmi_setup` catalog marks `max_gw_storage` `differs`, so `set(max_gw_storage=...)` edits the config instead of using `model_params`. | Rebuild `libcfebmi.so`. The wrapper test then fails with "catalog says differs, measured equivalent" (checked against the local fix). Mark the entry `equivalent` in `bmi_setup/catalogs/cfe.json` (pkdash/BMI) and drop its note. `max_gw_storage` then goes through `model_params`. |
+| CFE | `Set_value` checks for the name `storage_max_m` instead of `max_gw_storage`, so changing `max_gw_storage` after `initialize` does not rescale the initial groundwater storage. | [`cfe-issue-ticket.md`](../../cfe-issue-ticket.md) | The `bmi_setup` catalog marks `max_gw_storage` `differs`. `set(max_gw_storage=...)` edits the config like every parameter with a config key, so only a forced `route="model_params"` is affected (`validate()` warns). Input realizations that set it in `model_params` (NGIAB's calibrated ones) hit the bug in plain ngen; ngen_bmi removes that entry when it edits the config. | Rebuild `libcfebmi.so`. The wrapper test then fails with "catalog says differs, measured equivalent" (checked against the local fix). Mark the entry `equivalent` in `bmi_setup/catalogs/cfe.json` (pkdash/BMI) and drop its note. |
 
 `build-cfe-lib` and `build-topmodel-lib` start with `git submodule update`. While either submodule
 is checked out on a fix branch with local changes, that step refuses to run, and git keeps the

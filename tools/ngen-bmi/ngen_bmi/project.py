@@ -2,13 +2,20 @@
 
 Each parameter change goes one of two ways:
 
+* **init_config** (the default whenever the catalog gives a ``config_key``):
+  the module's config files are copied into the run directory, edited with the
+  ``bmi_setup`` codec, and ``init_config`` points at the copies. The model
+  reads the value during ``initialize``, as it was written to, so no
+  equivalence proof is needed; ``validate`` reads it back through BMI, which
+  catches a wrong ``config_key``. A ``model_params`` entry of the input
+  realization for the same name is removed, because ngen would apply it after
+  ``initialize`` and undo the edit.
 * **model_params**: written to the module's ``model_params``; ngen applies it
-  with BMI ``SetValue`` right after ``initialize``. Used when the catalog says
-  that matches a config edit (``equivalent``), or the BMI path works but no
-  effect has been compared (``unexercised``, ``untested``; validate warns).
-* **init_config**: the module's config files are copied into the run
-  directory, edited with the ``bmi_setup`` codec, and ``init_config`` points at
-  the copies. Used for config-only parameters and for ``differs`` ones.
+  with BMI ``SetValue`` right after ``initialize``. Used for BMI parameters
+  that have no config key (Noah-OWP's), or whose key is missing from the
+  config and has no ``config_default`` in the catalog. ``differs`` parameters
+  never take it unless forced; ``unexercised`` and ``untested`` ones do, and
+  validate warns.
 
 Catchment-specific changes win over changes for every catchment.
 """
@@ -70,12 +77,17 @@ class LocalizationWarning(UserWarning):
 
 
 def choose_route(param: Parameter, route: Optional[str] = None) -> str:
-    """The route for ``param``; ``route`` forces one when it is possible."""
+    """The route for ``param``; ``route`` forces one when it is possible.
+
+    By default a parameter with a ``config_key`` is edited in the config, and
+    one without is set through ``model_params`` unless its catalog status is
+    ``differs``. :meth:`Module.set` also checks that the key is in the config.
+    """
     if route is None:
-        if param.set_value in _ROUTE_BY_STATUS:
-            return MODEL_PARAMS
         if param.config_key:
             return INIT_CONFIG
+        if param.set_value in _ROUTE_BY_STATUS:
+            return MODEL_PARAMS
         raise NotSettable(f"{param.name}: setting it after initialize gives results that differ "
                           f"from a config edit, and the catalog gives no config key to edit")
     if route == MODEL_PARAMS:
@@ -146,6 +158,7 @@ class Module:
         self.ref = ref
         self.entry = entry
         self._local_edits: Optional[Dict[str, str]] = None
+        self._first_config = None
         self.bmi_setup_key = entry.get("bmi_setup_key")
         if not self.bmi_setup_key:
             raise KeyError(f"registry entry {key!r} has no bmi_setup_key, so ngen_bmi cannot "
@@ -203,8 +216,39 @@ class Module:
                                       f"{self._local_edits}", LocalizationWarning, stacklevel=3)
         return self._local_edits
 
+    def _config_has(self, key: str) -> Optional[bool]:
+        """Whether the first catchment's config has ``key``; None when it cannot be read."""
+        if self._first_config is None:
+            try:
+                config = self.config_for(self.project.catchment_ids()[0])
+                if not config.is_file():
+                    return None
+                self._first_config = self.read_config(config)
+            except (ValueError, OSError):
+                return None
+        return key in self._first_config
+
+    def default_route(self, param: Parameter) -> str:
+        """:func:`choose_route`, falling back to ``model_params`` when the config lacks the key.
+
+        A config key that the first catchment's config leaves out can only be
+        added when the catalog gives a ``config_default`` (the model reads the
+        key with a default). Otherwise a BMI parameter goes through
+        ``model_params`` as before; a config-only one cannot be set.
+        """
+        chosen = choose_route(param)
+        if chosen != INIT_CONFIG or param.config_default is not None:
+            return chosen
+        if self._config_has(param.config_key) is not False:
+            return chosen
+        if param.set_value in _ROUTE_BY_STATUS:
+            return MODEL_PARAMS
+        raise NotSettable(f"{self.key}: {param.name}: the config has no {param.config_key!r} "
+                          f"line and the catalog gives no config_default, so ngen_bmi cannot "
+                          f"add one")
+
     def route(self, name: str) -> str:
-        return choose_route(self.catalog[name])
+        return self.default_route(self.catalog[name])
 
     @property
     def changes(self) -> List[Change]:
@@ -224,7 +268,7 @@ class Module:
         new = []
         for name, value in values.items():
             param = self.catalog[name]
-            chosen = choose_route(param, route)
+            chosen = self.default_route(param) if route is None else choose_route(param, route)
             new.append(Change(self.key, name, _normalize(param, value), cats, chosen, param))
         self.project._changes.extend(new)
         return self
@@ -255,7 +299,7 @@ class Module:
             if isinstance(value, np.ndarray) and value.size == 1:
                 row["value"] = value.item()
             try:
-                row["route"] = choose_route(param)
+                row["route"] = self.default_route(param)
             except NotSettable:
                 row["route"] = None
         df = pd.DataFrame.from_dict(rows, orient="index")
@@ -404,15 +448,23 @@ class Project:
             return value
         return [value] * n
 
-    def _rewrite(self, module: Module, src: Path, dest: Path, edits: Dict[str, Any]) -> Path:
+    def _rewrite(self, module: Module, src: Path, dest: Path, edits: Dict[str, Any],
+                 creatable: Iterable[str] = ()) -> Path:
+        """Copy ``src`` to ``dest`` with ``edits``; keys in ``creatable`` may be appended."""
         if not src.is_file():
             raise FileNotFoundError(f"{module.key}: config file not found: {src}")
         cfg = module.read_config(src)
+        creatable = set(creatable)
         for key, value in edits.items():
+            if key in creatable and key not in cfg:
+                cfg.set(key, value, create=True)
+                continue
             try:
                 cfg.set(key, value)
-            except KeyError as err:
-                raise KeyError(f"{module.key}: {src}: {err.args[0]}") from None
+            except KeyError:
+                raise KeyError(f"{module.key}: {src} has no {key!r} line, and the catalog gives "
+                               f"no config_default to add it with; for a BMI parameter, pass "
+                               f"route='model_params'") from None
         dest.parent.mkdir(parents=True, exist_ok=True)
         if isinstance(cfg, TopmodelConfig):
             cfg.write(dest, dest.parent / Path(cfg.params_file).name, self.root)
@@ -428,6 +480,7 @@ class Project:
         cats = self.catchment_ids()
         overrides: Dict[str, List[Tuple[ModuleRef, Dict, Optional[str], List[str]]]] = {}
         checks: List[_Check] = []
+        replaced: Dict[Tuple[str, str], Any] = {}             # input model_params removed
 
         for module in self._modules_to_write():
             params = get_at(glob_block, module.ref.location)
@@ -438,6 +491,22 @@ class Project:
             cfg_per = {cat: {c.param.config_key: c.value for c in d.values() if c.route == INIT_CONFIG}
                        for cat, d in per.items()}
             cfg_per = {cat: e for cat, e in cfg_per.items() if e}
+            creatable = {c.param.config_key for c in module.changes
+                         if c.route == INIT_CONFIG and c.param.config_default is not None}
+            # ngen applies model_params after initialize, so an input model_params
+            # value for a name edited in the config would undo the edit.
+            existing_mp = params.get("model_params") or {}
+            config_names = {c.name for c in module.changes if c.route == INIT_CONFIG}
+            for name in sorted(config_names & set(existing_mp)):
+                replaced[(module.key, name)] = existing_mp[name]
+                warnings.warn(f"{module.key}: the realization sets {name} in model_params, which "
+                              f"would undo the config edit; it is removed from the realization "
+                              f"written for ngen", ValidationWarning, stacklevel=4)
+            if any(c.route == INIT_CONFIG for c in glob.values()):
+                for name in [c.name for c in glob.values() if c.route == INIT_CONFIG]:
+                    existing_mp.pop(name, None)
+                if "model_params" in params and not params["model_params"]:
+                    del params["model_params"]
             template = module.init_config
             config_of = {cat: Path(resolve_id(template, cat)) for cat in cats}
             cat_config: Dict[str, str] = {}                    # override init_config paths
@@ -451,19 +520,19 @@ class Project:
                     for cat in cats:
                         dest = Path(resolve_id(new_template, cat))
                         self._rewrite(module, Path(resolve_id(template, cat)), dest,
-                                      {**cfg_glob, **cfg_per.get(cat, {})})
+                                      {**cfg_glob, **cfg_per.get(cat, {})}, creatable)
                         config_of[cat] = dest
                     params["init_config"] = new_template
                 else:
                     if cfg_glob:
                         dest = self._rewrite(module, Path(template), dest_dir / Path(template).name,
-                                             cfg_glob)
+                                             cfg_glob, creatable)
                         params["init_config"] = str(dest)
                         config_of = {cat: dest for cat in cats}
                     for cat, edits in cfg_per.items():
                         dest = self._rewrite(module, Path(template),
                                              dest_dir / cat / Path(template).name,
-                                             {**cfg_glob, **edits})
+                                             {**cfg_glob, **edits}, creatable)
                         cat_config[cat] = str(dest)
                         config_of[cat] = dest
 
@@ -479,7 +548,8 @@ class Project:
                           for n, c in changes.items() if c.route == MODEL_PARAMS}
                 # A catchment's config edit must not be undone by a model_params value
                 # for every catchment, which ngen applies after initialize.
-                drop = [n for n, c in changes.items() if c.route == INIT_CONFIG and n in mp_glob]
+                drop = [n for n, c in changes.items()
+                        if c.route == INIT_CONFIG and (n in mp_glob or n in existing_mp)]
                 if mp_cat or drop or cat in cat_config:
                     overrides.setdefault(cat, []).append(
                         (module.ref, mp_cat, cat_config.get(cat), drop))
@@ -514,8 +584,13 @@ class Project:
             real.pop("routing", None)
         path = run_dir / "realization.json"
         path.write_text(json.dumps(real, indent=2) + "\n", encoding="utf-8")
-        (run_dir / "changes.json").write_text(
-            json.dumps([c.as_dict() for c in self._changes], indent=2) + "\n", encoding="utf-8")
+        rows = []
+        for c in self._changes:
+            row = c.as_dict()
+            if c.route == INIT_CONFIG and (c.module, c.name) in replaced:
+                row["replaced_model_params"] = replaced[(c.module, c.name)]
+            rows.append(row)
+        (run_dir / "changes.json").write_text(json.dumps(rows, indent=2) + "\n", encoding="utf-8")
         return path, real, checks
 
     def write(self, run_dir: PathLike, drop_routing: bool = False) -> Path:

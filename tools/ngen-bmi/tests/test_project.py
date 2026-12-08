@@ -1,5 +1,6 @@
 """Project: module lookup, routes, and what write() puts on disk (no native code)."""
 
+import dataclasses
 import json
 
 import numpy as np
@@ -77,8 +78,8 @@ def test_catchment_ids_from_geojson_and_gpkg(load):
 
 # ------------------------------------------------------------------ routes and values
 @pytest.mark.parametrize("model,name,route", [
-    ("cfe", "satdk", MODEL_PARAMS),            # equivalent
-    ("cfe", "Klf", MODEL_PARAMS),              # unexercised
+    ("cfe", "satdk", INIT_CONFIG),             # equivalent: a config key wins
+    ("cfe", "Klf", INIT_CONFIG),               # unexercised
     ("cfe", "max_gw_storage", INIT_CONFIG),    # differs, has a config key
     ("cfe", "giuh_ordinates", INIT_CONFIG),    # config only
     ("noah", "AXAJ", MODEL_PARAMS),            # untested
@@ -129,14 +130,25 @@ def test_set_checks_names_and_catchments(load):
     with pytest.raises(NotSettable):
         load().module("pet").set(vegetation_height_m=3.0, route=MODEL_PARAMS)
     assert [c.route for c in cfe.set(satdk=1e-5, max_gw_storage=0.02).changes] == \
-        [MODEL_PARAMS, INIT_CONFIG]
+        [INIT_CONFIG, INIT_CONFIG]
+
+
+def test_key_missing_from_the_config(load):
+    """K_lf is not in the test config: a BMI parameter falls back to model_params."""
+    p = load()
+    cfe = p.module("cfe")
+    assert cfe.route("Klf") == MODEL_PARAMS
+    with pytest.raises(NotSettable, match="no 'soil_storage' line"):
+        cfe.set(soil_storage=0.5)                         # config only: nowhere to go
+    cfe.catalog.parameters["Klf"] = dataclasses.replace(cfe.catalog["Klf"], config_default=0.01)
+    assert cfe.route("Klf") == INIT_CONFIG               # the model reads it with a default
 
 
 # ------------------------------------------------------------------ write()
 def test_global_model_params(load, tmp_path, project_dir):
     p = load()
-    p.module("cfe").set(satdk=2e-5, b=8)
-    p.module("noah").set(SMCMAX=0.4, BEXP=[7.0, 7.0, 6.0, 6.0])
+    p.module("cfe").set(satdk=2e-5, b=8, route=MODEL_PARAMS)
+    p.module("noah").set(SMCMAX=0.4, BEXP=[7.0, 7.0, 6.0, 6.0])     # no config key
     real = read_json(p.write(tmp_path / "run"))
     g = real["global"]
     assert module_params(g, "bmi_c_cfe")["model_params"] == \
@@ -210,8 +222,8 @@ def test_id_in_directory_part_of_template(load, project_dir, tmp_path):
 
 def test_catchment_model_params_become_an_override(load, tmp_path):
     p = load()
-    p.module("cfe").set(satdk=2e-5)
-    p.module("cfe").set(refkdt=4.0, catchments=["cat-3"])
+    p.module("cfe").set(satdk=2e-5, route=MODEL_PARAMS)
+    p.module("cfe").set(refkdt=4.0, catchments=["cat-3"], route=MODEL_PARAMS)
     p.module("pet").set(vegetation_height_m=12.0)
     real = read_json(p.write(tmp_path / "run"))
     assert list(real["catchments"]) == ["cat-3"]
@@ -228,8 +240,8 @@ def test_catchment_model_params_become_an_override(load, tmp_path):
 
 def test_catchment_change_wins_over_a_later_global_one(load, tmp_path):
     p = load()
-    p.module("cfe").set(satdk=1e-5, catchments=["cat-1"])
-    p.module("cfe").set(satdk=2e-5)
+    p.module("cfe").set(satdk=1e-5, catchments=["cat-1"], route=MODEL_PARAMS)
+    p.module("cfe").set(satdk=2e-5, route=MODEL_PARAMS)
     real = read_json(p.write(tmp_path / "run"))
     assert module_params(real["catchments"]["cat-1"], "bmi_c_cfe")["model_params"]["satdk"] == 1e-5
     assert module_params(real["global"], "bmi_c_cfe")["model_params"]["satdk"] == 2e-5
@@ -237,12 +249,47 @@ def test_catchment_change_wins_over_a_later_global_one(load, tmp_path):
 
 def test_catchment_config_edit_is_not_undone_by_global_model_params(load, tmp_path):
     p = load()
-    p.module("cfe").set(satdk=2e-5)
-    p.module("cfe").set(satdk=3e-5, catchments=["cat-2"], route=INIT_CONFIG)
+    p.module("cfe").set(satdk=2e-5, route=MODEL_PARAMS)
+    p.module("cfe").set(satdk=3e-5, catchments=["cat-2"])
     run = tmp_path / "run"
     real = read_json(p.write(run))
     assert "satdk" not in module_params(real["catchments"]["cat-2"], "bmi_c_cfe")["model_params"]
     assert "soil_params.satdk=3e-05[m s-1]" in (run / "configs/cfe/cat-2_cfe.txt").read_text()
+
+
+def test_config_edit_replaces_input_model_params(load, tmp_path):
+    """The input realization sets refkdt from the hydrofabric; ngen would apply that after
+    initialize and undo the config edit, so the written realization leaves it out."""
+    p = load()
+    p.module("cfe").set(refkdt=4.0)
+    run = tmp_path / "run"
+    with pytest.warns(ValidationWarning, match="sets refkdt in model_params"):
+        real = read_json(p.write(run))
+    assert "model_params" not in module_params(real["global"], "bmi_c_cfe")
+    assert "refkdt=4.0\n" in (run / "configs/cfe/cat-1_cfe.txt").read_text()
+    change = json.loads((run / "changes.json").read_text())[0]
+    assert change["route"] == INIT_CONFIG
+    assert change["replaced_model_params"] == {"source": "hydrofabric"}
+
+
+def test_catchment_config_edit_replaces_input_model_params(load, tmp_path):
+    p = load()
+    p.module("cfe").set(refkdt=4.0, catchments=["cat-2"])
+    with pytest.warns(ValidationWarning):
+        real = read_json(p.write(tmp_path / "run"))
+    assert module_params(real["global"], "bmi_c_cfe")["model_params"] == \
+        {"refkdt": {"source": "hydrofabric"}}                       # other catchments keep it
+    assert "model_params" not in module_params(real["catchments"]["cat-2"], "bmi_c_cfe")
+
+
+def test_config_default_appends_a_missing_key(load, tmp_path):
+    p = load()
+    cfe = p.module("cfe")
+    cfe.catalog.parameters["Klf"] = dataclasses.replace(cfe.catalog["Klf"], config_default=0.01)
+    cfe.set(Klf=0.05)
+    run = tmp_path / "run"
+    p.write(run)
+    assert (run / "configs/cfe/cat-3_cfe.txt").read_text().endswith("giuh_ordinates=0.6,0.4\nK_lf=0.05\n")
 
 
 def test_single_module_shared_config(load, tmp_path, project_dir):
@@ -261,7 +308,7 @@ def test_single_module_shared_config(load, tmp_path, project_dir):
 
 def test_single_module_override_resolves_id(load, tmp_path, project_dir):
     p = load(single_realization("./cfe/{{id}}_cfe.txt"))
-    p.module("cfe").set(satdk=2e-5, catchments=["cat-2"])
+    p.module("cfe").set(satdk=2e-5, catchments=["cat-2"], route=MODEL_PARAMS)
     real = read_json(p.write(tmp_path / "run"))
     ovr = real["catchments"]["cat-2"]["formulations"][0]["params"]
     assert ovr["init_config"] == str(project_dir / "cfe/cat-2_cfe.txt")
@@ -270,8 +317,8 @@ def test_single_module_override_resolves_id(load, tmp_path, project_dir):
 
 def test_missing_config_key_is_reported(load, tmp_path, project_dir):
     p = load()
-    p.module("cfe").set(soil_storage=0.5)                 # catalog has it; this config does not
-    with pytest.raises(KeyError, match="soil_storage"):
+    p.module("cfe").set(Klf=0.05, route=INIT_CONFIG)      # forced; this config has no K_lf
+    with pytest.raises(KeyError, match="no 'K_lf' line.*route='model_params'"):
         p.write(tmp_path / "run")
 
 
@@ -300,8 +347,9 @@ def test_topmodel_shared_run_file(tmp_path):
 # ------------------------------------------------------------------ validate()
 def test_validate_opens_one_instance_per_distinct_config(load, fake_model, project_dir):
     p = load()
-    p.module("cfe").set(satdk=2e-5, max_gw_storage=0.02)
-    p.module("cfe").set(refkdt=4.0, catchments=["cat-3"])
+    p.module("cfe").set(satdk=2e-5, route=MODEL_PARAMS)
+    p.module("cfe").set(max_gw_storage=0.02)
+    p.module("cfe").set(refkdt=4.0, catchments=["cat-3"], route=MODEL_PARAMS)
     assert p.validate() == []
     opened = [(m.key, m.config.name) for m in fake_model.opened]
     assert opened == [("cfe", "cat-1_cfe.txt"), ("cfe", "cat-3_cfe.txt")]
@@ -324,7 +372,7 @@ def test_validate_checks_config_route_through_bmi(load, fake_model, monkeypatch)
     from ngen_bmi import project
     real_rewrite = project.Project._rewrite
     monkeypatch.setattr(project.Project, "_rewrite",
-                        lambda self, m, src, dest, edits: real_rewrite(self, m, src, dest, {}))
+                        lambda self, m, src, dest, edits, creatable=(): real_rewrite(self, m, src, dest, {}))
     with pytest.raises(ValidationError, match="config max_gw_storage"):
         p.validate()
 

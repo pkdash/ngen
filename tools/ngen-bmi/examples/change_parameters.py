@@ -58,13 +58,13 @@ def main(argv=None) -> int:
     # 2. Baseline: the realization unchanged.
     baseline = project.run(out / "baseline", drop_routing=True, overwrite=True)
 
-    # 3. The same realization with changes. Each takes the route the catalog
-    #    allows: model_params where post-initialize set_value was shown to equal
-    #    a config edit, a copied and edited init config otherwise.
+    # 3. The same realization with changes. A parameter with a config key is
+    #    edited in copies of the init configs; one without (Noah-OWP's) goes to
+    #    model_params, which ngen applies with SetValue after initialize.
     cfe.set(satdk=cfe_value(params, "satdk") * 2)          # every catchment
     cfe.set(b=8.0, catchments=[CATCHMENT])                   # one catchment
-    cfe.set(max_gw_storage=0.02)                             # "differs": config edit
-    project.module("noah").set(SMCMAX=0.40)                  # one value per soil layer
+    cfe.set(max_gw_storage=0.02)                             # config edit, like the others
+    project.module("noah").set(SMCMAX=0.40)                  # model_params, one value per layer
     project.module("pet").set(zero_plane_displacement_height_m=0.001)   # PET is config-only
 
     print("\nChanges and how each reaches ngen:")
