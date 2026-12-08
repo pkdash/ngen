@@ -16,12 +16,13 @@ from ngen_bmi.registry import keys_for_model_type, load_registry
 
 # ------------------------------------------------------------------ registry and lookup
 def test_registry_links_the_cataloged_models_to_bmi_setup():
-    keys = ("cfe", "noah", "pet", "topmodel", "smp", "sft")
+    keys = ("cfe", "noah", "pet", "topmodel", "smp", "sft", "lasam")
     reg = load_registry()
     assert {k: reg[k].get("bmi_setup_key") for k in keys} == {k: k for k in keys}
     assert keys_for_model_type("PET", reg) == ["pet"]          # case-insensitive
     assert keys_for_model_type("bmi_smp", reg) == ["smp"]
     assert keys_for_model_type("bmi_sft", reg) == ["sft"]
+    assert keys_for_model_type("CASAM", reg) == ["lasam"]          # NGIAB's model_type_name
     assert keys_for_model_type("bmi_c++_sloth", reg) == []
 
 
@@ -327,6 +328,42 @@ def test_smp_and_sft_parameters_edit_their_configs(load, tmp_path, project_dir):
     assert (tmp_path / "run2/configs/sft/cat-1.txt").read_text().endswith("bottom_boundary_temp=273.0\n")
 
 
+# NGIAB's CASAM template (ngiab-data-preprocess 5.0.0), shortened
+CASAM_CONFIG = ("soil_params_file=/dmod/datasets/static/vG_default_params.dat\n"
+                "layer_thickness=18.0,76.0,135.0[cm]\ninitial_psi=2000.0[cm]\n"
+                "ponded_depth_max=0.0[cm]\nwilting_point_psi=15495.0[cm]\n"
+                "field_capacity_psi=340.8999938964844[cm]\nadaptive_timestep=true\n")
+
+
+def test_lasam_parameters_edit_ngiab_casam_configs(load, fake_repo, tmp_path, project_dir):
+    from conftest import _module
+    from ngen_bmi import LocalizationWarning
+    soil = fake_repo / "extern/lgar-c/LGAR-C/data/vG_default_params.dat"
+    soil.parent.mkdir(parents=True)
+    soil.write_text("")
+    (project_dir / "casam").mkdir()
+    for c in CATS:
+        (project_dir / "casam" / f"{c}.input").write_text(CASAM_CONFIG)
+    real = json.loads((project_dir / "realization.json").read_text())
+    real["global"]["formulations"][0]["params"]["modules"].append(
+        _module("bmi_c++", "CASAM", "./casam/{{id}}.input"))
+    p = load(real)
+    lasam = p.module("lasam")
+    lasam.set(field_capacity=103.3)
+    lasam.set(a_con_res=0.01, b_con_res=1.5, frac_to_CR=0.2, catchments=["cat-2"])
+    assert {c.route for c in lasam.changes} == {INIT_CONFIG}
+    run = tmp_path / "run"
+    with pytest.warns(LocalizationWarning, match="soil_params_file"):
+        p.write(run)
+    text = (run / "configs/lasam/cat-2.input").read_text()
+    assert text.startswith(f"soil_params_file={soil}\n")          # a file: no trailing slash
+    assert "field_capacity_psi=103.3[cm]\n" in text
+    assert text.endswith("a_con_res=0.01\nb_con_res=1.5\nfrac_to_CR=0.2\n")   # appended
+    other = (run / "configs/lasam/cat-1.input").read_text()
+    assert "a_con_res" not in other and "field_capacity_psi=103.3[cm]\n" in other
+    assert (project_dir / "casam/cat-2.input").read_text() == CASAM_CONFIG     # input untouched
+
+
 def _smp_project(load, project_dir, layers):
     """A realization with one SMP module; ``layers`` maps catchment -> smcmax values."""
     from conftest import _module
@@ -542,6 +579,30 @@ def test_existing_parameter_dir_is_kept(load, fake_repo, project_dir, tmp_path):
     path = p.write(tmp_path / "run")
     noah = module_params(read_json(path)["global"], "bmi_fortran_noahowp")
     assert noah["init_config"] == str(project_dir / "noah/{{id}}.input")
+
+
+def test_missing_config_file_is_mapped_to_local_file(fake_repo, tmp_path):
+    from ngen_bmi.localize import local_config_edits
+    soil = "extern/lgar-c/LGAR-C/data/vG_default_params.dat"
+    (fake_repo / soil).parent.mkdir(parents=True)
+    (fake_repo / soil).write_text("")
+    entry = {"local_config_files": {"soil_params_file": soil, "absent_key": soil}}
+
+    def edits(value):
+        return local_config_edits(entry, {"soil_params_file": value}.get, tmp_path)
+
+    # NGIAB's path into its image is replaced; the file has no trailing slash
+    assert edits("/dmod/datasets/static/vG_default_params.dat") == {
+        "soil_params_file": str(fake_repo / soil)}
+    # a file that exists, relative to ngen's working directory, is kept
+    (tmp_path / "soil.dat").write_text("")
+    assert edits("./soil.dat") == {}
+    # a directory is not a file
+    (tmp_path / "soil_dir").mkdir()
+    assert edits("soil_dir") == {"soil_params_file": str(fake_repo / soil)}
+    # no local file to map to: left for the model to report
+    (fake_repo / soil).unlink()
+    assert edits("/dmod/datasets/static/vG_default_params.dat") == {}
 
 
 def test_parameters_opens_a_localized_copy(load, fake_repo, project_dir, monkeypatch):

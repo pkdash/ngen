@@ -25,8 +25,8 @@ make -C commands install-ngen-bmi    # bmi_setup (pkdash/BMI) and ngen_bmi, edit
   [Parallel runs (MPI)](#parallel-runs-mpi).
 - **Missing wrappers.** `install-bmi-wrappers` skips any wrapper whose native library is missing
   and tells you which `build-*-lib` target to run. With `build` done first, CFE, Noah-OWP and
-  PET install. SMP and SFT need `build-smp-lib` and `build-sft-lib` unless your configure turned
-  them on. Ignore the skips for models you don't use.
+  PET install. SMP, SFT and LASAM need `build-smp-lib`, `build-sft-lib` and `build-lasam-lib`
+  unless your configure turned them on. Ignore the skips for models you don't use.
 - **Activate the venv.** Every package above goes into `.venv-linux`, and the Make targets call
   its interpreter directly. To run your own Python (a script, `python -m pytest`, a REPL),
   activate it first, from the repo root:
@@ -131,8 +131,11 @@ image: `library_file` is `/dmod/shared_libs/<lib>`, and Noah's `parameter_dir` i
 `/dmod/datasets/static/`. When such a path does not exist, `ngen_bmi` replaces it with the local
 build and issues a `LocalizationWarning`:
 - **Libraries:** the library of the same name in `extern/*/cmake_build/`.
-- **Data directories:** the directory given by the registry's `local_config_dirs`; for Noah,
-  `extern/noah-owp-modular/noah-owp-modular/parameters/`. The edit is made in the config copies
+- **Data directories and files:** the path given by the registry's `local_config_dirs` or
+  `local_config_files`. For Noah's `parameter_dir` that is
+  `extern/noah-owp-modular/noah-owp-modular/parameters/`; for LASAM's `soil_params_file`, NGIAB's
+  `/dmod/datasets/static/vG_default_params.dat` becomes
+  `extern/lgar-c/LGAR-C/data/vG_default_params.dat`. The edit is made in the config copies
   written to `<run_dir>/configs/<model>/`.
 
 The prepared folder itself is never edited, so it still runs in NGIAB.
@@ -319,14 +322,15 @@ Requirements and lookup:
 
 ## Known upstream issues
 
-Two model bugs shape what `ngen_bmi` does and what `make -C commands test-ngen-bmi` expects. Each
-has a ticket draft in the repo root, ready to file upstream. When either fix lands, update the
+These model bugs shape what `ngen_bmi` does and what `make -C commands test-ngen-bmi` expects. Each
+has a ticket draft in the repo root, ready to file upstream. When a fix lands, update the
 catalog or the library as described below.
 
 | Model | Issue | Ticket | Effect here | When the fix lands |
 |---|---|---|---|---|
 | TOPMODEL | `get_var_nbytes` reports `nstep` items for the 8 calibration parameters, so the wrapper's `get_value`/`set_value` overrun them in stand-alone mode. ngen's framework mode is not affected. | [`topmodel-issue-ticket.md`](../../topmodel-issue-ticket.md) | The wrapper needs a fixed `libtopmodelbmi.so`. With an unfixed one, the wrapper test fails `CatalogMismatch` (950 elements per parameter). Until then, put a fixed library first with `LD_LIBRARY_PATH=<dir> make -C commands test-ngen-bmi`. | Move the `extern/topmodel/topmodel` pointer to the fix, or backport it to ngen's pin `a4cb3ba` (upstream `master` needs Boost ≥ 1.86), then `build-topmodel-lib` and reinstall `pymt_topmodel`. |
 | CFE | `Set_value` checks for the name `storage_max_m` instead of `max_gw_storage`, so changing `max_gw_storage` after `initialize` does not rescale the initial groundwater storage. | [`cfe-issue-ticket.md`](../../cfe-issue-ticket.md) | The `bmi_setup` catalog marks `max_gw_storage` `differs`. `set(max_gw_storage=...)` edits the config like every parameter with a config key, so only a forced `route="model_params"` is affected (`validate()` warns). Input realizations that set it in `model_params` (NGIAB's calibrated ones) hit the bug in plain ngen; ngen_bmi removes that entry when it edits the config. | Rebuild `libcfebmi.so`. The wrapper test then fails with "catalog says differs, measured equivalent" (checked against the local fix). Mark the entry `equivalent` in `bmi_setup/catalogs/cfe.json` (pkdash/BMI) and drop its note. |
+| LASAM | `SetValue` on a calibratable parameter is ignored unless the config has `calib_params=true`, and is then applied once. `log_mode` converts unset parameters from log10 twice. Derived soil values are not recomputed. GetVarGrid repeats layer 2 for layer 3. | [`lasam-issue-ticket.md`](../../lasam-issue-ticket.md) | Every LASAM catalog entry has a config key, so `set()` always edits the config. A forced `route="model_params"` reaches LASAM only with `calib_params=true` in the config. The per-layer soil parameters are not in the catalog. | Re-probe with `tools/probe_parameters.py --merge`, measure the entries with `check_equivalence.py`, and consider adding the per-layer parameters. |
 
 `build-cfe-lib` and `build-topmodel-lib` start with `git submodule update`. While either submodule
 is checked out on a fix branch with local changes, that step refuses to run, and git keeps the

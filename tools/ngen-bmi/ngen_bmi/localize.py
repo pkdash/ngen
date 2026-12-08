@@ -64,24 +64,28 @@ def localize_libraries(realization: Dict, repo_root: Optional[Path] = None) -> D
 
 def local_config_edits(entry: Dict, read_value: Callable[[str], Optional[str]], root: Path,
                        repo_root: Optional[Path] = None) -> Dict[str, str]:
-    """Config edits that replace missing data directories with the local ones.
+    """Config edits that replace missing data directories and files with the local ones.
 
-    ``entry`` is the module's registry entry; its ``local_config_dirs`` maps a
-    config key to a directory relative to the repo root. ``read_value(key)``
-    returns the key's value from one of the module's configs (``None`` if the
-    key is absent); relative values are resolved from ``root``, ngen's working
-    directory.
+    ``entry`` is the module's registry entry. Its ``local_config_dirs`` maps a
+    config key to a directory relative to the repo root (Noah's
+    ``parameter_dir``), and ``local_config_files`` maps a config key to a file
+    (LASAM's ``soil_params_file``). ``read_value(key)`` returns the key's value
+    from one of the module's configs (``None`` if the key is absent); relative
+    values are resolved from ``root``, ngen's working directory. A directory
+    value gets a trailing slash, because Noah appends file names to it.
     """
     base = Path(repo_root) if repo_root is not None else REPO_ROOT
     edits: Dict[str, str] = {}
-    for key, local in entry.get("local_config_dirs", {}).items():
-        value = read_value(key)
-        if value is None:
-            continue
-        value = value.strip().strip("'\"")
-        if value and (Path(root) / value).is_dir():     # an absolute value replaces root
-            continue
-        local_dir = (base / local).resolve()
-        if local_dir.is_dir():
-            edits[key] = str(local_dir) + "/"
+    kinds = (("local_config_dirs", Path.is_dir, "/"), ("local_config_files", Path.is_file, ""))
+    for field, exists, suffix in kinds:
+        for key, local in entry.get(field, {}).items():
+            value = read_value(key)
+            if value is None:
+                continue
+            value = value.strip().strip("'\"")
+            if value and exists(Path(root) / value):     # an absolute value replaces root
+                continue
+            local_path = (base / local).resolve()
+            if exists(local_path):
+                edits[key] = str(local_path) + suffix
     return edits

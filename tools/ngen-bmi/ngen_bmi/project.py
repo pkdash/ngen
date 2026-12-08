@@ -191,16 +191,17 @@ class Module:
 
     @property
     def local_edits(self) -> Dict[str, str]:
-        """Config edits that point missing data directories at this checkout.
+        """Config edits that point missing data directories and files at this checkout.
 
         Found from the first catchment's config, using the registry entry's
-        ``local_config_dirs`` (for Noah, ``parameter_dir``); see
+        ``local_config_dirs`` (for Noah, ``parameter_dir``) and
+        ``local_config_files`` (for LASAM, ``soil_params_file``); see
         :func:`ngen_bmi.localize.local_config_edits`. ``Project`` applies them
         to the config copies it writes, never to the input files.
         """
         if self._local_edits is None:
             self._local_edits = {}
-            if self.entry.get("local_config_dirs"):
+            if self.entry.get("local_config_dirs") or self.entry.get("local_config_files"):
                 try:
                     config = self.config_for(self.project.catchment_ids()[0])
                 except ValueError:                        # no init_config
@@ -211,7 +212,7 @@ class Module:
                         self.entry, lambda key: cfg.get(key) if key in cfg else None,
                         self.project.root)
                     if self._local_edits:
-                        warnings.warn(f"{self.key}: {config} names directories that do not exist; "
+                        warnings.warn(f"{self.key}: {config} names paths that do not exist; "
                                       f"the configs written for ngen use "
                                       f"{self._local_edits}", LocalizationWarning, stacklevel=3)
         return self._local_edits
