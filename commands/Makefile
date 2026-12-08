@@ -623,6 +623,7 @@ test-ngen-bmi:
 	default_config NOAH_OWP pymt_noah_owp data/gauge_01073000/NOAH/cat-11223.input .; \
 	default_config PET pymt_pet data/gauge_01073000/PET/cat-11223_pet_config.txt; \
 	default_config TOPMODEL pymt_topmodel extern/topmodel/topmodel/data/topmod.run extern/topmodel/topmodel; \
+	default_config LASAM pymt_lasam extern/lgar-c/LGAR-C/configs/config_lasam_Phillipsburg.txt extern/lgar-c/LGAR-C; \
 	export BMI_SETUP_FORCING_CSV="$${BMI_SETUP_FORCING_CSV:-$(NGEN_BMI_FORCING)}"; \
 	echo "== 1. ngen_bmi unit tests"; \
 	$$py -m pytest -q tools/ngen-bmi -m "not ngen" || failed=1; \
