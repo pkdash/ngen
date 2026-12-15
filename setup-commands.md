@@ -37,10 +37,11 @@ which directory you are in.
 | Default (CI-matched, lean) | — | **CMake: Configure** | `configure` | `ngen testbmicppmodel` |
 | BMI-C + Python | **Setup: Python venv (numpy<2)** | **CMake: Configure (Full: BMI-C + Python)** | `configure-python` | `ngen` |
 | BMI-C + Fortran/Noah | — | **CMake: Configure (BMI-C + Fortran/Noah)** | `configure-fortran` | `ngen` |
+| BMI-C + Fortran/Noah + routing | **Setup: Python venv (numpy<2)**, then **Setup: Install t-route (routing)** | **CMake: Configure (BMI-C + Fortran/Noah + Python/routing)** | `configure-routing` | `ngen` |
 | BMI-C + UEB | **Setup: Build Boost with serialization (UEB)**, then **Setup: Build and install EWTS (UEB)** | **CMake: Configure (BMI-C + UEB)** | `configure-ueb` | `ngen bmiuebcxx` |
 | Everything | all three: Python venv → Boost → EWTS | **CMake: Configure (Everything)** | `configure-all` | `ngen bmiuebcxx surfacebmi` |
 
-The setup tasks map to `setup-venv`, `setup-boost` and `setup-ewts`; the build tasks to `build`,
+The setup tasks map to `setup-venv`, `install-troute`, `setup-boost` and `setup-ewts`; the build tasks to `build`,
 `build-tests` and `build-test TARGET=<name>`; and Clean/Rebuild to `clean` and `rebuild`.
 
 ---
@@ -100,6 +101,36 @@ Verify:
 
 Should end with `Finished 720 timesteps.` and write `output_dir/cat-27.csv` and
 `output_dir/nex-26_output.csv`. Unit-conversion `WARN` lines are expected.
+
+### BMI-C + Fortran/Noah + routing (t-route)
+
+The Fortran/Noah build plus embedded Python, which turns on t-route routing (`NGEN_WITH_ROUTING`).
+It is a superset of the Fortran/Noah configuration, so everything above still runs, with or
+without a realization's `routing` block.
+
+1. Task: **Setup: Python venv (numpy<2)**: once only.
+2. Task: **Setup: Install t-route (routing)**: once only.
+   - It builds `extern/t-route` (pkdash/t-route, which is CIROH-UA `ngiab` plus fixes) into
+     `.venv-linux`. It takes a few minutes.
+   - It builds `netCDF4` from source against the system libnetcdf. With the PyPI wheel, ngen
+     segfaults as soon as t-route imports it.
+3. Task: **CMake: Configure (BMI-C + Fortran/Noah + Python/routing)**
+4. Task: **Build ngen (CMake)**
+
+From a terminal instead:
+
+```bash
+make -C commands setup-venv        # once only
+make -C commands install-troute    # once only; FORCE=1 rebuilds
+make -C commands configure-routing # add MPI=ON for the MPI-enabled ngen
+make -C commands build TARGETS=ngen
+```
+
+Verify: `./cmake_build/ngen --info | grep ROUTING` shows `NGEN_WITH_ROUTING: ON`.
+
+**Running it.** Run the routed binary with `.venv-linux` active. ngen finds t-route only
+through `VIRTUAL_ENV`, with the venv's `bin/` first on `PATH`. Without them, it aborts at
+startup with `No module named 'numpy'`. `ngen_bmi` sets both when it is started from a venv.
 
 ### BMI-C + UEB
 

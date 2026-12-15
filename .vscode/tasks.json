@@ -53,6 +53,28 @@
             "detail": "Opt-in configure: BMI-C plus BMI-Fortran, which also turns on Noah-OWP-Modular (NGEN_WITH_EXTERN_NOAH_OWP_MODULAR defaults ON whenever NGEN_WITH_BMI_FORTRAN is ON). Needs no setup task and no venv — gfortran is in the image and CMake clones the nested extern/noah-owp-modular submodule itself at configure time. BMI-C is ON because Noah's shipped realization configs are bmi_multi with SLoTH/PET/CFE; Python is OFF because Noah needs nothing from it. Note: the test_bmi_fortran/test_bmi_c targets do not currently compile (pre-existing forcing_params arity mismatch in the test sources), so build the ngen target with this configure, not the test suites."
         },
         {
+            "label": "Setup: Install t-route (routing)",
+            "type": "process",
+            "command": "make",
+            "args": ["-C", "commands", "install-troute"],
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "problemMatcher": [],
+            "detail": "One-time setup for routing: initializes extern/t-route (pkdash/t-route, which is CIROH-UA ngiab plus fixes) and builds t-route into .venv-linux with numpy<2, pydantic<2 and pyarrow<26 (commands/troute-constraints.txt). netCDF4 is built from source against the system libnetcdf, because the PyPI wheel crashes a Python-enabled ngen. Run the Setup: Python venv (numpy<2) task first. Skips if t-route already imports; use make -C commands install-troute FORCE=1 to rebuild."
+        },
+        {
+            "label": "CMake: Configure (BMI-C + Fortran/Noah + Python/routing)",
+            "type": "process",
+            "command": "make",
+            "args": ["-C", "commands", "configure-routing"],
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "problemMatcher": [],
+            "detail": "Opt-in configure: the BMI-C + Fortran/Noah build plus embedded Python, which turns on t-route routing (NGEN_WITH_ROUTING). It is a superset of configure-fortran, so the CFE, Noah, PET and SLoTH realizations still run. It activates .venv-linux itself; run the Setup: Python venv (numpy<2) and Setup: Install t-route (routing) tasks first. Build the ngen target (TARGETS=ngen)."
+        },
+        {
             "label": "Setup: Build Boost with serialization (UEB)",
             "type": "process",
             "command": "make",

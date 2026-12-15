@@ -1,0 +1,8 @@
+# pip constraints for `make -C commands install-troute` (t-route into $(VENV)).
+# The same pins as the awi-ciroh-image's /opt/ngen-bmi/constraints.txt.
+# ngen's embedded Python needs the NumPy it was built against, and ngen rejects NumPy 2.
+numpy<2.0
+# t-route's troute-config is written for pydantic 1.
+pydantic<2
+# pyarrow>=26 needs NumPy 2.
+pyarrow<26

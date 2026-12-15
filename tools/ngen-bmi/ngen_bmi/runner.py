@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from collections import deque
 from functools import lru_cache
 from pathlib import Path
@@ -170,6 +171,25 @@ def generate_partitions(generator: Path, hydrofabric, out_path: Path, nprocs: in
     return Path(out_path)
 
 
+def _python_env(env: Optional[Dict[str, str]] = None) -> Dict[str, str]:
+    """``env`` (default: this process's) with the running venv made visible to ngen.
+
+    A Python-enabled ngen (embedded Python, t-route routing) finds its packages
+    only through ``VIRTUAL_ENV``, whose site-packages it adds to ``sys.path``,
+    and through ``PATH``, where the venv's ``bin/`` must come first so the
+    embedded interpreter starts as the venv's python. A script started as
+    ``.venv-linux/bin/python script.py``, without activating the venv, has neither,
+    and ngen would abort at startup (``No module named 'numpy'``). A ``VIRTUAL_ENV``
+    that is already set is kept,
+    as it is by the image's ``ngen`` wrapper.
+    """
+    env = dict(os.environ if env is None else env)
+    if not env.get("VIRTUAL_ENV") and sys.prefix != sys.base_prefix:
+        env["VIRTUAL_ENV"] = sys.prefix
+        env["PATH"] = os.pathsep.join(p for p in (str(Path(sys.prefix) / "bin"), env.get("PATH")) if p)
+    return env
+
+
 def _mpi_env(nprocs: int) -> Dict[str, str]:
     """Open MPI settings a container run needs; other MPI implementations ignore them."""
     env = dict(os.environ)
@@ -191,12 +211,12 @@ def run_ngen(ngen: Path, hydrofabric, realization_path: Path, log_path: Path, cw
     """
     cmd = [str(ngen), str(hydrofabric.catchments), "all", str(hydrofabric.nexus), "all",
            str(realization_path)]
-    env = None
+    env = _python_env()
     if nprocs is not None and nprocs > 1:
         if partition is None:
             raise ValueError("a parallel run needs a partition config")
         cmd = [str(find_mpirun(mpirun)), "-n", str(nprocs)] + cmd + [str(partition)]
-        env = _mpi_env(nprocs)
+        env = _python_env(_mpi_env(nprocs))
     with open(log_path, "w") as log:
         log.write("$ " + " ".join(cmd) + f"\n# cwd: {cwd}\n")
         log.flush()

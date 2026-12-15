@@ -145,12 +145,15 @@ help:
 	@echo "  setup-venv          Create $(VENV) with numpy<2.0 and init extern/pybind11"
 	@echo "  setup-boost         Build+install Boost with serialization to $(BOOST_BUILT)  [UEB]"
 	@echo "  setup-ewts          Build+install EWTS to $(EWTS_PREFIX)                      [UEB]"
+	@echo "  install-troute      Build t-route (extern/t-route) into $(VENV)           [routing]"
+	@echo "                        FORCE=1 rebuilds it"
 	@echo
 	@echo "Configure (all share one $(BUILD_DIR); run 'clean' before switching):"
 	@echo "  (add MPI=ON to any configure target for the MPI-enabled ngen; Open MPI is in the image)"
 	@echo "  configure           Default, CI-matched lean build"
 	@echo "  configure-python    + BMI-C and embedded Python (turns routing on)   needs: setup-venv"
 	@echo "  configure-fortran   + BMI-C and BMI-Fortran / Noah-OWP-Modular"
+	@echo "  configure-routing   configure-fortran + Python and t-route routing  needs: setup-venv, install-troute"
 	@echo "  configure-ueb       + BMI-C and UEB                    needs: setup-boost, setup-ewts"
 	@echo "  configure-all       Everything above at once           needs: all three setup targets"
 	@echo
@@ -188,6 +191,7 @@ help:
 	@echo "Build targets per configuration:"
 	@echo "  default   TARGETS=\"ngen testbmicppmodel\"       ueb   TARGETS=\"ngen bmiuebcxx\""
 	@echo "  python    TARGETS=\"ngen\"                        all   TARGETS=\"ngen bmiuebcxx surfacebmi\""
+	@echo "  routing   TARGETS=\"ngen\""
 	@echo "  fortran   TARGETS=\"ngen\"  (test_bmi_fortran does not compile — pre-existing)"
 
 # ---------------------------------------------------------------------------
@@ -236,6 +240,37 @@ setup-ewts:
 	cmake --build /tmp/ewts-build -j $(JOBS) && \
 	cmake --install /tmp/ewts-build --prefix $(EWTS_PREFIX)
 
+# t-route (extern/t-route: pkdash/t-route, CIROH-UA ngiab plus fixes) into $(VENV),
+# the venv a Python-enabled ngen embeds. Run it before or after configure-routing.
+#  - Pins: troute-constraints.txt (numpy<2, pydantic<2, pyarrow<26), also inside
+#    pip's isolated builds.
+#  - netCDF4 is built from source against the system libnetcdf. ngen has that
+#    library loaded already, and the PyPI wheel's bundled copy then crashes ngen
+#    (segfault in NC_rcfile_insert) as soon as t-route imports netCDF4.
+#  - compiler.sh needs FC/F90 (troute-network's setup.py reads them) and NETCDF
+#    (the include dir for the Fortran kernels).
+#  - The pip build dirs it leaves in the submodule are removed afterwards.
+# FORCE=1 rebuilds an existing install.
+TROUTE_CONSTRAINTS := $(ROOT)/commands/troute-constraints.txt
+TROUTE_IMPORTS     := import troute.network, troute.routing, troute.config, nwm_routing
+
+.PHONY: install-troute
+install-troute:
+	$(require_venv)
+	@cd $(ROOT) && \
+	if [ -z "$(PIP_FORCE)" ] && $(VENV)/bin/python -c "$(TROUTE_IMPORTS)" 2>/dev/null; then \
+	    echo "t-route is already installed in $(VENV) (FORCE=1 rebuilds it)"; exit 0; fi && \
+	git submodule update --init -- extern/t-route && \
+	source $(VENV)/bin/activate && \
+	export PIP_CONSTRAINT="$(TROUTE_CONSTRAINTS)" NETCDF=/usr/include \
+	       CC=/usr/bin/gcc CXX=/usr/bin/g++ FC=/usr/bin/gfortran F90=/usr/bin/gfortran && \
+	pip install --quiet -r extern/t-route/requirements.txt && \
+	pip install --quiet --force-reinstall --no-deps --no-binary netCDF4 netCDF4 && \
+	(cd extern/t-route && ./compiler.sh no-e) && \
+	rm -rf extern/t-route/src/troute-*/build && \
+	python -c "$(TROUTE_IMPORTS); import netCDF4, numpy; \
+	    print('t-route installed in $(VENV): numpy', numpy.__version__, '| netCDF4 on libnetcdf', netCDF4.__netcdf4libversion__)"
+
 # ---------------------------------------------------------------------------
 # Configure
 # ---------------------------------------------------------------------------
@@ -273,6 +308,24 @@ configure-fortran:
 	    -DNGEN_WITH_BMI_C:BOOL=ON \
 	    -DNGEN_WITH_BMI_FORTRAN:BOOL=ON \
 	    -DNGEN_WITH_PYTHON:BOOL=OFF
+
+# configure-fortran plus embedded Python, which turns on t-route routing
+# (NGEN_WITH_ROUTING). A superset of configure-fortran, so CFE, Noah, PET and
+# SLoTH realizations still run, with or without a `routing` block. ngen binds to
+# $(VENV) here, and that venv must hold t-route (install-troute) at run time.
+.PHONY: configure-routing
+configure-routing:
+	$(require_venv)
+	$(require_boost_headers)
+	@cd $(ROOT) && $(VENV)/bin/python -c "import troute.routing, nwm_routing" 2>/dev/null || \
+	    echo "WARNING: t-route is not installed in $(VENV); routed runs will fail until 'make -C commands install-troute'."
+	cd $(ROOT) && source $(VENV)/bin/activate && \
+	cmake -S . -B $(BUILD_DIR) $(COMMON_FLAGS) \
+	    -DBOOST_ROOT="$(BOOST_ROOT)" \
+	    -DNGEN_WITH_BMI_C:BOOL=ON \
+	    -DNGEN_WITH_BMI_FORTRAN:BOOL=ON \
+	    -DNGEN_WITH_PYTHON:BOOL=ON \
+	    -DNGEN_WITH_ROUTING:BOOL=ON
 
 # UEB (bmi_c++ snow model). Python is OFF because UEB needs nothing from it.
 .PHONY: configure-ueb
@@ -318,7 +371,7 @@ $(CACHE):
 show-config:
 	@[ -f $(CACHE) ] || { echo "$(BUILD_DIR) is not configured yet."; exit 1; }
 	@echo "Active $(BUILD_DIR) configuration:"
-	@grep -E "^NGEN_WITH_(BMI_C|BMI_FORTRAN|PYTHON|MPI|EXTERN_UEB):" $(CACHE) | sed "s/^/  /"
+	@grep -E "^NGEN_WITH_(BMI_C|BMI_FORTRAN|PYTHON|ROUTING|MPI|EXTERN_UEB):" $(CACHE) | sed "s/^/  /"
 
 .PHONY: build
 build: | $(CACHE)

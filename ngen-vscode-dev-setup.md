@@ -397,6 +397,38 @@ feeding CFE's runoff columns) plus `output_dir/nex-26_output.csv`. A pile of
 > `Bmi_C_Formulation_Test.cpp` has the identical stale call. The adapter and formulation code
 > themselves are fine, as the simulation run above demonstrates.
 
+### Routing (t-route)
+
+t-route routes the nexus outflows through the channel network after the catchment
+simulation, in ngen's embedded Python, in the same process (`src/routing/Routing_Py_Adapter.cpp`).
+A realization opts in with a top-level `routing` block that names a t-route YAML.
+
+```bash
+make -C commands setup-venv        # once only
+make -C commands install-troute    # once only; FORCE=1 rebuilds
+make -C commands configure-routing # BMI-C + BMI-Fortran + Python; add MPI=ON if wanted
+make -C commands build TARGETS=ngen
+./cmake_build/ngen --info | grep ROUTING   # NGEN_WITH_ROUTING: ON
+```
+
+Things to know:
+
+- **Which t-route.** `extern/t-route` is **pkdash/t-route**, branch `fix-nexus-id-from-path`.
+  That is CIROH-UA `ngiab` (the t-route the awi-ciroh-image uses) plus fixes. Upstream t-route
+  aborts when the nexus output folder path contains a `-`, which hits `~/ngen-bmi-runs/...`.
+- **One venv.** t-route goes into the same `.venv-linux` as the pymt wrappers and `ngen_bmi`.
+  `commands/troute-constraints.txt` pins `numpy<2`, `pydantic<2` and `pyarrow<26`, as the
+  image does. t-route caps pandas at 2.2.0.
+- **netCDF4 from source.** `install-troute` rebuilds `netCDF4` with `--no-binary` against the
+  system libnetcdf. With the PyPI wheel, ngen segfaults (`NC_rcfile_insert`) as soon as t-route
+  imports netCDF4, because ngen has already loaded the system library.
+- **One build dir.** `configure-routing` writes to the same `cmake_build` as the others. Two
+  ngen build dirs can't coexist cleanly, because the extern models build into shared
+  `extern/<model>/cmake_build` dirs.
+- **Running.** The routed binary needs `.venv-linux` active. ngen reads `VIRTUAL_ENV` and needs
+  the venv's `bin/` first on `PATH`. `ngen_bmi` sets both when it is started from a venv.
+  Without them, ngen aborts at startup with `ModuleNotFoundError: No module named 'numpy'`.
+
 ### UEB (snow model, BMI-C++)
 
 UEB (`extern/ueb-bmi`, a pinned submodule — currently pinned at commit

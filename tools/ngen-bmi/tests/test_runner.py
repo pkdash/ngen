@@ -83,6 +83,22 @@ def test_routing_needs_the_feature(load, fake_ngen, tmp_path):
         load().run(tmp_path / "run", validate=False)
 
 
+def test_python_env_exposes_the_running_venv(monkeypatch, tmp_path):
+    """A Python-enabled ngen finds its venv only via VIRTUAL_ENV and PATH."""
+    venv = tmp_path / "venv"
+    monkeypatch.setattr(sys, "prefix", str(venv))
+    monkeypatch.setattr(sys, "base_prefix", "/usr")
+    env = runner._python_env({"PATH": "/usr/bin"})
+    assert env["VIRTUAL_ENV"] == str(venv)
+    assert env["PATH"].split(":") == [str(venv / "bin"), "/usr/bin"]
+    # An activated (or the image's wrapper-chosen) venv is left alone
+    assert runner._python_env({"PATH": "/usr/bin", "VIRTUAL_ENV": "/opt/v"}) == \
+        {"PATH": "/usr/bin", "VIRTUAL_ENV": "/opt/v"}
+    # Not in a venv: nothing to add
+    monkeypatch.setattr(sys, "base_prefix", str(venv))
+    assert runner._python_env({"PATH": "/usr/bin"}) == {"PATH": "/usr/bin"}
+
+
 def test_nonzero_exit_raises_with_log_tail(load, fake_ngen, monkeypatch, tmp_path):
     monkeypatch.setenv("FAKE_NGEN_EXIT", "3")
     monkeypatch.setenv("FAKE_NGEN_LOG", "something broke")
