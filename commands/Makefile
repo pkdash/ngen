@@ -249,27 +249,39 @@ setup-ewts:
 #    (segfault in NC_rcfile_insert) as soon as t-route imports netCDF4.
 #  - compiler.sh needs FC/F90 (troute-network's setup.py reads them) and NETCDF
 #    (the include dir for the Fortran kernels).
-#  - The pip build dirs it leaves in the submodule are removed afterwards.
-# FORCE=1 rebuilds an existing install.
+#  - The pip build dirs it leaves in the submodule are removed afterwards, also
+#    when the build fails.
+#  - The submodule is only initialized if it is not checked out yet, so a t-route
+#    branch you have checked out in extern/t-route is built as it is.
+# An existing install is skipped (FORCE=1 rebuilds it). If its netCDF4 is the
+# PyPI wheel (it bundles its libraries in netcdf4.libs/), only netCDF4 is rebuilt.
 TROUTE_CONSTRAINTS := $(ROOT)/commands/troute-constraints.txt
 TROUTE_IMPORTS     := import troute.network, troute.routing, troute.config, nwm_routing
+NETCDF4_FROM_SOURCE := import netCDF4, os; \
+    assert 'netcdf4.libs' not in [f.lower() for f in os.listdir(os.path.dirname(netCDF4.__path__[0]))]
+NETCDF4_REBUILD    := pip install --quiet --force-reinstall --no-deps --no-binary netCDF4 netCDF4
+TROUTE_REPORT      := $(TROUTE_IMPORTS); import netCDF4, numpy; \
+    print('t-route installed in $(VENV): numpy', numpy.__version__, '| netCDF4 on libnetcdf', netCDF4.__netcdf4libversion__)
 
 .PHONY: install-troute
 install-troute:
 	$(require_venv)
-	@cd $(ROOT) && \
-	if [ -z "$(PIP_FORCE)" ] && $(VENV)/bin/python -c "$(TROUTE_IMPORTS)" 2>/dev/null; then \
-	    echo "t-route is already installed in $(VENV) (FORCE=1 rebuilds it)"; exit 0; fi && \
-	git submodule update --init -- extern/t-route && \
-	source $(VENV)/bin/activate && \
+	@cd $(ROOT) && source $(VENV)/bin/activate && \
 	export PIP_CONSTRAINT="$(TROUTE_CONSTRAINTS)" NETCDF=/usr/include \
 	       CC=/usr/bin/gcc CXX=/usr/bin/g++ FC=/usr/bin/gfortran F90=/usr/bin/gfortran && \
+	if [ -z "$(PIP_FORCE)" ] && python -c "$(TROUTE_IMPORTS)" 2>/dev/null; then \
+	    if python -c "$(NETCDF4_FROM_SOURCE)" 2>/dev/null; then \
+	        echo "t-route is already installed in $(VENV) (FORCE=1 rebuilds it)"; exit 0; fi; \
+	    echo "t-route is installed in $(VENV), but its netCDF4 is the PyPI wheel, which crashes ngen; rebuilding netCDF4 from source"; \
+	    $(NETCDF4_REBUILD) && python -c "$(TROUTE_REPORT)"; exit $$?; fi && \
+	{ [ -e extern/t-route/compiler.sh ] || git submodule update --init -- extern/t-route; } && \
+	{ git submodule status -- extern/t-route | grep -q '^+' && \
+	  echo "NOTE: extern/t-route is not at the commit ngen records; building what is checked out" || true; } && \
 	pip install --quiet -r extern/t-route/requirements.txt && \
-	pip install --quiet --force-reinstall --no-deps --no-binary netCDF4 netCDF4 && \
-	(cd extern/t-route && ./compiler.sh no-e) && \
-	rm -rf extern/t-route/src/troute-*/build && \
-	python -c "$(TROUTE_IMPORTS); import netCDF4, numpy; \
-	    print('t-route installed in $(VENV): numpy', numpy.__version__, '| netCDF4 on libnetcdf', netCDF4.__netcdf4libversion__)"
+	$(NETCDF4_REBUILD) && \
+	(cd extern/t-route && ./compiler.sh no-e); \
+	rc=$$?; rm -rf extern/t-route/src/troute-*/build; [ $$rc -eq 0 ] || exit $$rc; \
+	python -c "$(TROUTE_REPORT)"
 
 # ---------------------------------------------------------------------------
 # Configure
@@ -317,8 +329,10 @@ configure-fortran:
 configure-routing:
 	$(require_venv)
 	$(require_boost_headers)
-	@cd $(ROOT) && $(VENV)/bin/python -c "import troute.routing, nwm_routing" 2>/dev/null || \
-	    echo "WARNING: t-route is not installed in $(VENV); routed runs will fail until 'make -C commands install-troute'."
+	@cd $(ROOT) && if ! $(VENV)/bin/python -c "import troute.routing, nwm_routing" 2>/dev/null; then \
+	    echo "WARNING: t-route is not installed in $(VENV); routed runs will fail until 'make -C commands install-troute'."; \
+	elif ! $(VENV)/bin/python -c "$(NETCDF4_FROM_SOURCE)" 2>/dev/null; then \
+	    echo "WARNING: netCDF4 in $(VENV) is the PyPI wheel, which crashes a routed ngen; 'make -C commands install-troute' rebuilds it."; fi
 	cd $(ROOT) && source $(VENV)/bin/activate && \
 	cmake -S . -B $(BUILD_DIR) $(COMMON_FLAGS) \
 	    -DBOOST_ROOT="$(BOOST_ROOT)" \

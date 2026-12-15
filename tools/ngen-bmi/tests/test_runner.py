@@ -1,8 +1,11 @@
 """Runner and RunResult, with a stand-in ngen script."""
 
 import json
+import os
 import stat
+import subprocess
 import sys
+from types import SimpleNamespace
 
 import pandas as pd
 import pytest
@@ -97,6 +100,34 @@ def test_python_env_exposes_the_running_venv(monkeypatch, tmp_path):
     # Not in a venv: nothing to add
     monkeypatch.setattr(sys, "base_prefix", str(venv))
     assert runner._python_env({"PATH": "/usr/bin"}) == {"PATH": "/usr/bin"}
+
+
+@pytest.mark.parametrize("nprocs", [None, 2])
+def test_run_ngen_starts_ngen_with_the_venv(nprocs, monkeypatch, tmp_path):
+    """run_ngen hands the venv to the ngen it starts, serial and under mpirun."""
+    venv = tmp_path / "venv"
+    monkeypatch.setattr(sys, "prefix", str(venv))
+    monkeypatch.setattr(sys, "base_prefix", "/usr")
+    monkeypatch.delenv("VIRTUAL_ENV", raising=False)
+    monkeypatch.setenv("PATH", "/usr/bin")
+    before = dict(os.environ)
+    mpirun = tmp_path / "mpirun"
+    mpirun.write_text("#!/bin/sh\n")
+    mpirun.chmod(mpirun.stat().st_mode | stat.S_IXUSR)
+    seen = {}
+
+    def fake_run(cmd, **kwargs):
+        seen.update(cmd=cmd, env=kwargs["env"])
+        return subprocess.CompletedProcess(cmd, 0)
+
+    monkeypatch.setattr(runner.subprocess, "run", fake_run)
+    hf = SimpleNamespace(catchments=tmp_path / "c.gpkg", nexus=tmp_path / "n.gpkg")
+    runner.run_ngen(tmp_path / "ngen", hf, tmp_path / "real.json", tmp_path / "ngen.log",
+                    tmp_path, nprocs=nprocs, partition=tmp_path / "part.json", mpirun=mpirun)
+    assert seen["env"]["VIRTUAL_ENV"] == str(venv)
+    assert seen["env"]["PATH"].split(os.pathsep)[0] == str(venv / "bin")
+    assert (seen["cmd"][0] == str(mpirun.resolve())) == (nprocs == 2)
+    assert dict(os.environ) == before
 
 
 def test_nonzero_exit_raises_with_log_tail(load, fake_ngen, monkeypatch, tmp_path):

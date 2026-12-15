@@ -421,7 +421,11 @@ Things to know:
   image does. t-route caps pandas at 2.2.0.
 - **netCDF4 from source.** `install-troute` rebuilds `netCDF4` with `--no-binary` against the
   system libnetcdf. With the PyPI wheel, ngen segfaults (`NC_rcfile_insert`) as soon as t-route
-  imports netCDF4, because ngen has already loaded the system library.
+  imports netCDF4, because ngen has already loaded the system library. A rerun spots the wheel
+  (its bundled `netcdf4.libs/`) and rebuilds only netCDF4, and `configure-routing` warns about it.
+- **Your own t-route branch.** `install-troute` initializes `extern/t-route` only if it is not
+  checked out yet, so it builds whatever you have checked out there (with a note when that
+  isn't the commit ngen records). Use `FORCE=1` to rebuild after changing it.
 - **One build dir.** `configure-routing` writes to the same `cmake_build` as the others. Two
   ngen build dirs can't coexist cleanly, because the extern models build into shared
   `extern/<model>/cmake_build` dirs.

@@ -113,7 +113,8 @@ without a realization's `routing` block.
    - It builds `extern/t-route` (pkdash/t-route, which is CIROH-UA `ngiab` plus fixes) into
      `.venv-linux`. It takes a few minutes.
    - It builds `netCDF4` from source against the system libnetcdf. With the PyPI wheel, ngen
-     segfaults as soon as t-route imports it.
+     segfaults as soon as t-route imports it. Rerunning it fixes a venv that already has
+     t-route but got the wheel later (it rebuilds only netCDF4).
 3. Task: **CMake: Configure (BMI-C + Fortran/Noah + Python/routing)**
 4. Task: **Build ngen (CMake)**
 
