@@ -179,9 +179,11 @@ help:
 	@echo "ngen_bmi (set up, parameterize and run ngen from Python; tools/ngen-bmi):"
 	@echo "  install-ngen-bmi      pip install bmi_setup and ngen_bmi (editable) into the venv"
 	@echo "                        BMI_SETUP=/path/to/BMI/bmi_setup installs a local checkout"
-	@echo "  test-ngen-bmi         Unit, wrapper-integration and ngen-integration tests;"
+	@echo "  test-ngen-bmi         Unit, wrapper-integration, ngen-integration and routed-run tests;"
 	@echo "                        layers whose prerequisites are missing are skipped"
 	@echo "  ngen-bmi-example      Run tools/ngen-bmi/examples/change_parameters.py (OUT=dir)"
+	@echo "  ngen-bmi-routing-example"
+	@echo "                        Run tools/ngen-bmi/examples/with_routing.py (OUT=dir NPROCS=n)"
 	@echo
 	@echo "Input data (ngiab-data-preprocess $(NGIAB_PREP_VERSION); own env, never $(VENV)):"
 	@echo "  setup-prep-venv       Create $(PREP_VENV) with ngiab-data-preprocess (not needed if uvx exists)"
@@ -648,13 +650,15 @@ install-ngen-bmi:
 	$(VENV)/bin/pip install "numpy<2.0" -e "tools/ngen-bmi[test]" && \
 	$(VENV)/bin/python -c "import bmi_setup, ngen_bmi; print('bmi_setup and ngen_bmi', ngen_bmi.__version__, 'installed')"
 
-# Three layers:
+# Four layers:
 #   1. unit tests of ngen_bmi, and of bmi_setup when installed from a checkout;
 #   2. bmi_setup's wrapper integration (-m wrappers), for each model whose
 #      pymt_* wrapper imports; the PYMT_<KEY>_CONFIG defaults below are the
 #      configs that layer was verified with, and can be overridden;
-#   3. ngen integration (-m ngen), which skips itself without cmake_build/ngen
-#      (or $$NGEN_BIN) built with BMI C and Fortran.
+#   3. ngen integration (-m "ngen and not routing"), which skips itself without
+#      cmake_build/ngen (or $$NGEN_BIN) built with BMI C and Fortran;
+#   4. routed runs (-m routing), which skip themselves without an ngen built
+#      with routing and t-route in $(VENV) (install-troute configure-routing build).
 # TOPMODEL's wrapper test needs a libtopmodelbmi.so with the get_var_nbytes
 # fix (see topmodel-issue-ticket.md); an unfixed library fails the catalog check. Here,
 # unlike bmi-io, the caller's LD_LIBRARY_PATH comes first, so a fixed library
@@ -706,7 +710,9 @@ test-ngen-bmi:
 	    echo "SKIP bmi_setup unit and wrapper tests: installed without its source; use install-ngen-bmi BMI_SETUP=/path/to/BMI/bmi_setup"; \
 	fi; \
 	echo "== 3. ngen integration"; \
-	$$py -m pytest -q -rs tools/ngen-bmi -m ngen || failed=1; \
+	$$py -m pytest -q -rs tools/ngen-bmi -m "ngen and not routing" || failed=1; \
+	echo "== 4. routed runs (t-route)"; \
+	$$py -m pytest -q -rs tools/ngen-bmi -m routing || failed=1; \
 	exit $$failed
 
 .PHONY: ngen-bmi-example
@@ -714,6 +720,13 @@ ngen-bmi-example:
 	$(require_venv)
 	@cd $(ROOT) && LD_LIBRARY_PATH="$${LD_LIBRARY_PATH:+$$LD_LIBRARY_PATH:}$(BMI_WRAPPER_LIB_DIRS)" \
 	    $(VENV)/bin/python tools/ngen-bmi/examples/change_parameters.py $(if $(OUT),--out $(OUT))
+
+.PHONY: ngen-bmi-routing-example
+ngen-bmi-routing-example:
+	$(require_venv)
+	@cd $(ROOT) && LD_LIBRARY_PATH="$${LD_LIBRARY_PATH:+$$LD_LIBRARY_PATH:}$(BMI_WRAPPER_LIB_DIRS)" \
+	    $(VENV)/bin/python tools/ngen-bmi/examples/with_routing.py $(if $(OUT),--out $(OUT)) \
+	    $(if $(NPROCS),--nprocs $(NPROCS))
 
 # ---------------------------------------------------------------------------
 # Input data: NGIAB_data_preprocess (hydrofabric subset, forcings, realization)

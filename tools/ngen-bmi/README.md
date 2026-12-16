@@ -23,6 +23,11 @@ make -C commands install-ngen-bmi    # bmi_setup (pkdash/BMI) and ngen_bmi, edit
 - **Planning parallel runs?** Use `make -C commands configure-fortran MPI=ON` instead. The binary
   still runs serially, and you avoid a full clean rebuild later. See
   [Parallel runs (MPI)](#parallel-runs-mpi).
+- **Routed runs (t-route)?** Replace the `configure-fortran` step with
+  `make -C commands install-troute configure-routing` (then `build`). `configure-routing` is
+  `configure-fortran` plus embedded Python, which turns on routing, and takes `MPI=ON` too.
+  Without it, a realization with a `routing` block needs `run(..., drop_routing=True)`. See
+  [Routing (t-route)](#routing-t-route).
 - **Missing wrappers.** `install-bmi-wrappers` skips any wrapper whose native library is missing
   and tells you which `build-*-lib` target to run. With `build` done first, CFE, Noah-OWP and
   PET install. SMP, SFT and LASAM need `build-smp-lib`, `build-sft-lib` and `build-lasam-lib`
@@ -169,9 +174,13 @@ cfe.set(max_gw_storage=0.02)
 p.module("noah").set(SMCMAX=0.40)              # no config key: model_params, one value per soil layer
 p.module("pet").set(zero_plane_displacement_height_m=0.001)   # PET is config-only
 
-run = p.run("runs/exp1", drop_routing=True)    # validate, write, run ngen
+run = p.run("runs/exp1")                       # validate, write, run ngen, then t-route
 run.catchment("cat-11223")                     # DataFrame of cat-11223.csv
 run.nexus("nex-11224")                         # DataFrame of nex-11224_output.csv
+run.routing()                                  # routed flow, velocity, depth for every segment
+run.segment("wb-11223")                        # one segment
+
+run = p.run("runs/exp2", drop_routing=True)    # no t-route (any build): faster, for sweeps
 ```
 
 ## How a change reaches ngen
@@ -263,6 +272,8 @@ in the same way as a `catchments.<id>` entry in a realization overrides `global`
 - **Errors.** `NgenRunError` is raised for any of these:
   - ngen exits non-zero (the message has the end of the log);
   - ngen logs that it skipped a parameter;
+  - ngen logs that it could not start t-route (`Unable to import a supported routing module`),
+    even though it exits 0;
   - the binary was built without a feature the realization needs (from `ngen --info`).
 - **Binary.** The `ngen` binary is the `ngen=` argument, then `$NGEN_BIN`, then
   `cmake_build/ngen`, then `PATH`.
@@ -315,10 +326,98 @@ Requirements and lookup:
   `OMPI_ALLOW_RUN_AS_ROOT=1` and `OMPI_ALLOW_RUN_AS_ROOT_CONFIRM=1`. When `N` is more than
   the CPU count, it sets `OMPI_MCA_rmaps_base_oversubscribe=1`. Values you set yourself win.
 
-**Not supported yet:**
-- input realizations that already have a `catchments` block;
-- changing the simulation period;
-- routing (use `drop_routing=True` with a binary built without it).
+### Routing (t-route)
+
+A realization with a `routing` block runs t-route after the catchment simulation, as ngen does
+by hand: ngen routes the nexus outputs on rank 0 once every rank has finished. `drop_routing=True`
+removes the block and runs without t-route, which is faster and works with any build. A
+realization without a `routing` block is never routed.
+
+```python
+run = p.run("runs/exp1")                         # serial; nprocs=N works the same way
+run.routing()        # time, feature_id, flow (m3/s), velocity (m/s), depth (m): every segment
+run.segment(11223)   # also "wb-11223" or "cat-11223"
+run.chanobs()        # time, feature_id, streamflow at gaged segments (empty if none)
+run.routing_config   # run_dir/routing_config.yaml, the t-route config this run used
+
+p.run("runs/exp2", routing_overrides={"compute_parameters": {"cpu_pool": 4}})
+```
+
+t-route gets its own copy of the realization's YAML, `run_dir/routing_config.yaml`:
+
+- **Paths.** Input paths (hydrofabric, waterbody file, restart and data-assimilation files) are
+  made absolute against `root`. t-route reads the nexus outputs from `run_dir`, and every output
+  folder its config sets (Chanobs, lakeout, CSV, parquet, lastobs, restart, log) moves to `run_dir`,
+  so nothing is written to `root`.
+- **Routed flow.** A `stream_output` block writes flow, velocity and depth for every segment to
+  one NetCDF file in `run_dir/troute/`. `feature_id` is the number of the hydrofabric's
+  `wb-`/`cat-` id. Each value is labelled with the end of its interval, so the first time is
+  `start_time + output_interval`.
+- **Time.** `start_datetime`, `nts` and `qts_subdivisions` come from the realization's `time`
+  block, so they always match the simulation. ngen's `end_time` is inclusive: 48 hourly outputs
+  with t-route's `dt` of 300 s give `nts = 576`. t-route's `dt` must divide `output_interval`.
+  Values are written every output interval, or the first multiple of it that is at least
+  5 minutes (t-route's minimum).
+- **`cpu_pool`** is capped at the CPUs the process may use.
+- **`routing_overrides`** changes t-route settings for one run (see below).
+- **Checked first.** The config is built before an earlier run in `run_dir` is removed, so a bad
+  setting raises `ValueError` and the earlier run is kept.
+
+#### `routing_overrides` (new in this fork)
+
+`routing_overrides` is part of this fork's `ngen_bmi`. Upstream ngen (CIROH-UA and NOAA-OWP) and
+t-route have nothing like it. There, the realization's `routing` block holds only
+`t_route_config_file_with_path`, which ngen passes unchanged to t-route, and t-route reads the
+YAML as it is. To change a t-route setting for one run, you edit the YAML, which changes every
+run that uses it, or keep a hand-made copy for each run. Either way, you have to keep its
+`start_datetime` and `nts` in step with the realization's `time` block yourself.
+
+`ngen_bmi` writes a new `run_dir/routing_config.yaml` for every run, so hand edits to that copy
+don't last. `routing_overrides` is how you change t-route's settings for a single run:
+
+- **One run, source untouched.** The YAML in `data/` is never edited, so runs with different
+  t-route settings can sit side by side, just as runs with different model parameters do.
+- **Kept consistent.** The overrides are merged in as nested dicts; keys you don't name keep
+  their YAML values. The time keys are worked out after the merge, so an override of `dt` gets
+  a matching `nts` and `qts_subdivisions`. Paths in overrides follow the same rules as the YAML's:
+  inputs become absolute, output folders move into `run_dir`. A key you give explicitly is
+  kept as given, even a derived one.
+- **Recorded.** Each run's `routing_config.yaml` is exactly what t-route ran with.
+- **Checked first.** A bad value, such as a `dt` that doesn't divide `output_interval` or a
+  stream-output frequency under 5 minutes, raises `ValueError` before anything is written.
+  Overrides on a run without routing (no `routing` block, or `drop_routing=True`) also raise,
+  so they are never silently ignored.
+
+```python
+p.run("runs/pool4", routing_overrides={"compute_parameters": {"cpu_pool": 4}})
+p.run("runs/dt60", routing_overrides={
+    "compute_parameters": {"forcing_parameters": {"dt": 60}}})          # nts re-derived
+p.run("runs/logs", routing_overrides={
+    "log_parameters": {"log_directory": "troute_logs/"}})               # run_dir/troute_logs/
+p.write("runs/look", routing_overrides={...})    # inspect the YAML without running ngen
+```
+
+Use overrides for t-route's own settings. They also win over the keys `ngen_bmi` sets to connect
+t-route to the run: `qlat_input_folder`, `binary_nexus_file_folder` and
+`stream_output_directory`. Overriding those can send t-route somewhere other than ngen's
+nexus outputs, or leave `routing()` without the routed flow.
+
+Requirements:
+
+- **Routing build.** `make -C commands install-troute configure-routing build`.
+  `install-troute` builds t-route from `extern/t-route` into `.venv-linux`. ngen's embedded
+  Python uses the venv `ngen_bmi` runs from: `run()` passes it to ngen through `VIRTUAL_ENV` and
+  `PATH` even when the venv is not activated, and under MPI each rank starts through
+  `env PATH=...` so t-route's worker processes find the venv's Python.
+- **Reading output** needs `netCDF4`, which `install-troute` installs
+  (`pip install ngen-bmi[routing]` elsewhere).
+- **Only NetCDF stream output is read.** A `stream_output_type` override of `.csv` or `.pkl`
+  still runs, but `routing()` reads only `.nc` files.
+
+**Not supported yet:** input realizations that already have a `catchments` block.
+
+There is no setter for the simulation period yet. To shorten a run, edit
+`p.realization["time"]` before `run()`; t-route's `start_datetime` and `nts` follow it.
 
 ## Known upstream issues
 
@@ -345,19 +444,22 @@ none of them needs the venv to be active. The setup steps are in
 [Before you start](#before-you-start-devcontainer).
 
 ```sh
-make -C commands test-ngen-bmi                    # all three test layers; missing prerequisites skip a layer
+make -C commands test-ngen-bmi                    # all four test layers; missing prerequisites skip a layer
 make -C commands ngen-bmi-example OUT=/tmp/ex     # examples/change_parameters.py
+make -C commands ngen-bmi-routing-example OUT=/tmp/rx NPROCS=2   # examples/with_routing.py
 ```
 
 - **Local `bmi_setup`.** `install-ngen-bmi BMI_SETUP=/path/to/BMI/bmi_setup` installs a local
   checkout in editable mode.
 - **Default source.** Without `BMI_SETUP`, `bmi_setup` comes from pkdash/BMI at `BMI_SETUP_REF`
   (default `add-bmi-setup`, until `bmi_setup` is tagged).
-- **`test-ngen-bmi`** runs three layers:
+- **`test-ngen-bmi`** runs four layers:
   1. the unit tests of both packages; the `bmi_setup` ones run only when it is installed from a
      checkout;
   2. `bmi_setup`'s wrapper integration (`-m wrappers`), for each wrapper that imports;
-  3. this package's ngen integration (`-m ngen`).
+  3. this package's ngen integration (`-m "ngen and not routing"`);
+  4. routed runs (`-m routing`): 2-day gauge runs with t-route, serial and on 2 MPI ranks. They
+     skip without a routing build and t-route, and the MPI one without an `MPI=ON` build.
 - **Loader path.** `LD_LIBRARY_PATH` from the caller comes first. That lets a fixed library
   (TOPMODEL's `get_var_nbytes`) built outside `extern/` stand in for the one the wrapper links.
 
@@ -366,9 +468,11 @@ Without Make, activate the venv first:
 ```sh
 source .venv-linux/bin/activate
 python -m pip install -e tools/ngen-bmi            # needs bmi-setup, numpy<2, pandas
-python -m pytest tools/ngen-bmi -m "not ngen"     # unit tests, no native code
-python -m pytest tools/ngen-bmi -m ngen           # needs cmake_build/ngen (BMI C + Fortran) and the wrappers
+python -m pytest tools/ngen-bmi -m "not ngen"     # unit tests, no native code (reader tests need netCDF4)
+python -m pytest tools/ngen-bmi -m "ngen and not routing"   # needs cmake_build/ngen (BMI C + Fortran) and the wrappers
+python -m pytest tools/ngen-bmi -m routing        # also needs a routing build and t-route
 python tools/ngen-bmi/examples/change_parameters.py
+python tools/ngen-bmi/examples/with_routing.py    # needs a routing build and t-route
 ```
 
 ## The worked example
@@ -381,6 +485,10 @@ python tools/ngen-bmi/examples/change_parameters.py
 4. runs again and compares total nexus flow and `cat-11223` `Q_OUT`.
 
 The runs, logs, edited configs and `changes.json` stay in `--out`.
+
+`examples/with_routing.py` runs the same example for 2 days with t-route (`--nprocs N` for MPI).
+It runs a baseline, divides CFE `satdk` by 4, runs again and compares peak and mean routed flow
+per segment, then shows the first hours at `wb-11223` and the Chanobs gages.
 
 ## Registry
 

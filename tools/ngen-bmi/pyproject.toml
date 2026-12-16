@@ -22,4 +22,5 @@ packages = ["ngen_bmi"]
 testpaths = ["tests"]
 markers = [
     "ngen: needs the ngen binary (BMI C and Fortran), the built model libraries and the pymt_* wrappers",
+    "routing: also needs an ngen built with routing (NGEN_WITH_ROUTING) and t-route in the venv",
 ]

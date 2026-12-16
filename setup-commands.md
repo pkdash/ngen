@@ -260,8 +260,9 @@ Prerequisites:
 ```bash
 make -C commands install-bmi-wrappers BMI_REF=add-bmi-setup FORCE=1
 make -C commands install-ngen-bmi          # bmi_setup from pkdash/BMI, ngen_bmi editable
-make -C commands test-ngen-bmi             # unit, wrapper-integration and ngen-integration tests
+make -C commands test-ngen-bmi             # unit, wrapper-integration, ngen-integration and routed-run tests
 make -C commands ngen-bmi-example OUT=/tmp/ngen_bmi_example
+make -C commands ngen-bmi-routing-example OUT=/tmp/ngen_bmi_routing   # needs install-troute configure-routing build
 ```
 
 - **Input data.** To make a hydrofabric subset, forcings and a realization for a gage, run

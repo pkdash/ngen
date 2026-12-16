@@ -724,7 +724,9 @@ class Project:
         ``qts_subdivisions`` taken from the realization's ``time`` block.
         ``routing_overrides`` is merged into that YAML as nested dicts, e.g.
         ``{"compute_parameters": {"cpu_pool": 2}}`` (see
-        :func:`~ngen_bmi.routing.build_routing_config`). The config is checked
+        :func:`~ngen_bmi.routing.build_routing_config`); this is a feature of this
+        fork, not of upstream ngen or t-route, which only take the YAML's path
+        (README, "routing_overrides"). The config is checked
         before an earlier run in ``run_dir`` is removed. Read the routed flow
         with :meth:`RunResult.routing`.
         """

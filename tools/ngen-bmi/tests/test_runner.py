@@ -127,6 +127,11 @@ def test_run_ngen_starts_ngen_with_the_venv(nprocs, monkeypatch, tmp_path):
     assert seen["env"]["VIRTUAL_ENV"] == str(venv)
     assert seen["env"]["PATH"].split(os.pathsep)[0] == str(venv / "bin")
     assert (seen["cmd"][0] == str(mpirun.resolve())) == (nprocs == 2)
+    if nprocs == 2:
+        # Each rank starts through env PATH=...: mpirun would put its own bin/ first.
+        cmd = seen["cmd"]
+        i = next(k for k, a in enumerate(cmd) if os.path.basename(a) == "env")
+        assert cmd[i + 1:i + 3] == ["PATH=" + seen["env"]["PATH"], str(tmp_path / "ngen")]
     assert dict(os.environ) == before
 
 
