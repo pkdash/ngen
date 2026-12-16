@@ -9,7 +9,7 @@ YAML file the realization's ``routing.t_route_config_file_with_path`` names.
   working directory;
 - t-route reads the nexus outputs from the run directory, and the output
   folders t-route's config schema defines (Chanobs, lakeout, CSV, parquet,
-  restart, ...) are moved there, so t-route writes nothing to ``root``, which
+  restart, log, ...) are moved there, so t-route writes nothing to ``root``, which
   may be read-only. A key t-route adds later is not known here;
 - ``start_datetime``, ``nts`` and ``qts_subdivisions`` come from the
   realization's ``time`` block, so they cannot disagree with the simulation;
@@ -39,11 +39,12 @@ STREAM_OUTPUT_DIR = "troute"                # stream_output_directory, under run
 
 # Input files and folders in t-route's config schema (troute/config/*.py),
 # relative to where ngen starts. Other keys are left alone: chanobs_filepath,
-# for one, is relative to chanobs_output_directory.
+# for one, is relative to chanobs_output_directory, and qlat_files to
+# qlat_input_folder (run_dir).
 _INPUT_PATH_KEYS = frozenset({
     # network_topology_parameters
     "geo_file_path", "mask_file_path", "level_pool_waterbody_parameter_file_path",
-    "preprocess_source_file",
+    "preprocess_source_file", "flowpath_edge_list",
     # compute_parameters: restart, hybrid, forcing, data assimilation
     "lite_channel_restart_file", "lite_waterbody_restart_file", "wrf_hydro_channel_restart_file",
     "wrf_hydro_channel_ID_crosswalk_file", "wrf_hydro_waterbody_restart_file",
@@ -52,16 +53,18 @@ _INPUT_PATH_KEYS = frozenset({
     "coastal_boundary_domain", "coastal_boundary_input_file", "gage_segID_crosswalk_file",
     "lastobs_file", "da_from_feather", "reservoir_rfc_forecasts_time_series_path",
     "reservoir_parameter_file", "usgs_timeslices_folder", "usace_timeslices_folder",
-    "canada_timeslices_folder", "LakeOntario_outflow",
+    "canada_timeslices_folder", "LakeOntario_outflow", "reservoir_rfc_timeseries_folder",
+    "gage_lakeID_crosswalk_file",
     # output_parameters: inputs that live there
     "wrf_hydro_channel_output_source_folder", "wrf_hydro_channel_restart_source_directory",
     "parity_check_input_folder", "validation_files", "mask_output",
 })
 # Output folders in t-route's config schema: moved to run_dir when set.
+# log_directory (log_parameters) gets LOG_<time>.log and kernelTalks.log.
 _OUTPUT_DIR_KEYS = frozenset({
     "chanobs_output_directory", "lakeout_output", "lastobs_output", "csv_output_folder",
     "parquet_output_folder", "lite_restart_output_directory", "wrf_hydro_restart_dir",
-    "preprocess_output_folder",
+    "preprocess_output_folder", "log_directory",
 })
 # Output files: moved to run_dir (same file name) when set.
 _OUTPUT_FILE_KEYS = frozenset({"test_output"})
