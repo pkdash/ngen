@@ -40,6 +40,27 @@ NOAH_CONFIG = """\
 
 PET_CONFIG = "verbose=0\nvegetation_height_m=16.0\nsite_elevation_m=100.0\n"
 
+# The parts of a t-route config that ngen_bmi rewrites per run.
+ROUTING_YAML = """\
+network_topology_parameters:
+  supernetwork_parameters:
+    geo_file_path: ./hydrofabric.gpkg
+compute_parameters:
+  cpu_pool: 1
+  restart_parameters:
+    start_datetime: "2000-01-01_00:00:00"
+  forcing_parameters:
+    dt: 300
+    qlat_input_folder: ./
+    binary_nexus_file_folder: ./
+    nts: 1
+output_parameters:
+  chanobs_output:
+    chanobs_output_directory: ./
+    chanobs_filepath: Chanobs.nc
+  lakeout_output: ./
+"""
+
 
 def _module(name, model_type, init_config, **extra):
     params = {"model_type_name": model_type, "library_file": f"./lib/lib{model_type}.so",
@@ -99,6 +120,7 @@ def project_dir(tmp_path):
         (root / "noah" / f"{c}.input").write_text(NOAH_CONFIG.format(nsoil=4))
         (root / "pet" / f"{c}_pet.txt").write_text(PET_CONFIG)
     (root / "cfe" / "shared.txt").write_text(CFE_CONFIG)
+    (root / "routing.yaml").write_text(ROUTING_YAML)
     _hydrofabric(root)
     (root / "realization.json").write_text(json.dumps(multi_realization(), indent=1))
     return root

@@ -8,10 +8,12 @@ version = "0.1.0"
 description = "Set up, parameterize and run ngen realizations from Python, using the pymt_* BMI wrappers as the parameter authority"
 requires-python = ">=3.9"
 # bmi-setup comes from pkdash/BMI (bmi_setup/); it is not on PyPI.
-dependencies = ["bmi-setup>=0.4", "numpy<2", "pandas"]
+dependencies = ["bmi-setup>=0.4", "numpy<2", "pandas", "pyyaml"]
 
 [project.optional-dependencies]
 test = ["pytest"]
+# Reading t-route output (RunResult.routing/chanobs); install-troute brings it.
+routing = ["netCDF4"]
 
 [tool.setuptools]
 packages = ["ngen_bmi"]

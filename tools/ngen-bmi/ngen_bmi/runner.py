@@ -16,9 +16,11 @@ from typing import Dict, Iterable, List, Optional, Sequence, Union
 import pandas as pd
 
 from .registry import REPO_ROOT
+from .routing import (ROUTING_CONFIG, STREAM_OUTPUT_DIR, chanobs_path, read_chanobs,
+                      read_stream_output)
 
 __all__ = ["NgenRunError", "find_ngen", "find_partition_generator", "find_mpirun", "ngen_info",
-           "required_features", "check_features", "scan_log", "partition_count",
+           "required_features", "check_features", "scan_log", "routing_failure", "partition_count",
            "generate_partitions", "run_ngen", "RunResult"]
 
 PathLike = Union[str, Path]
@@ -33,6 +35,11 @@ _FEATURE_FOR_FORMULATION = {
 # ngen catches SetValue failures and only logs these (Bmi_Module_Formulation.cpp,
 # set_initial_bmi_parameters); left alone, the run would silently use the default.
 _SKIPPED = re.compile(r"Skipping parameter: *(\S+)|Cannot pass .*?, skipping *(\S+)")
+
+# ngen.log's sign that t-route could not be loaded (Routing_Py_Adapter.cpp).
+# Not any Python traceback: a model or t-route may print one for an error it
+# handles. A t-route error it does not handle makes ngen exit non-zero.
+_ROUTING_FAILED = re.compile(r"FAIL: Unable to import a supported routing module")
 
 
 class NgenRunError(RuntimeError):
@@ -130,13 +137,20 @@ def check_features(ngen: Path, needed: Sequence[str]) -> None:
         return
     msg = f"{ngen} was built without {', '.join(missing)}, which this realization needs"
     if "NGEN_WITH_ROUTING" in missing:
-        msg += "; run(drop_routing=True) runs without the realization's routing block"
+        msg += ("; build a routing ngen (make -C commands install-troute configure-routing "
+                "build) or run(drop_routing=True) without the realization's routing block")
     raise NgenRunError(msg)
 
 
 def scan_log(text: str) -> List[str]:
     """Parameter names ngen logged as skipped."""
     return [a or b for a, b in _SKIPPED.findall(text)]
+
+
+def routing_failure(text: str) -> Optional[str]:
+    """The ngen.log line that shows t-route failed, or ``None``."""
+    m = _ROUTING_FAILED.search(text)
+    return m.group(0) if m else None
 
 
 def _tail(path: Path, n: int = 50) -> str:
@@ -203,11 +217,18 @@ def _mpi_env(nprocs: int) -> Dict[str, str]:
 
 def run_ngen(ngen: Path, hydrofabric, realization_path: Path, log_path: Path, cwd: Path,
              timeout: Optional[float] = None, *, nprocs: Optional[int] = None,
-             partition: Optional[Path] = None, mpirun: Optional[PathLike] = None) -> None:
+             partition: Optional[Path] = None, mpirun: Optional[PathLike] = None,
+             routing: bool = False) -> None:
     """Run ngen on every catchment and nexus; output and errors go to ``log_path``.
 
     With ``nprocs > 1`` ngen runs under ``mpirun -n nprocs`` with the partition
-    config ``partition``; the output of every rank goes to the same log.
+    config ``partition``; the output of every rank goes to the same log. With
+    ``routing``, a t-route failure in the log raises even if ngen exited 0.
+
+    Each rank starts through ``env PATH=...``: Open MPI's launcher, run by its
+    absolute path, puts its own ``bin/`` (often ``/usr/bin``) first on the ranks'
+    ``PATH``. That would hide the venv's ``bin/``, and t-route's worker processes
+    (joblib) would start the system python, without the venv's packages.
     """
     cmd = [str(ngen), str(hydrofabric.catchments), "all", str(hydrofabric.nexus), "all",
            str(realization_path)]
@@ -215,8 +236,10 @@ def run_ngen(ngen: Path, hydrofabric, realization_path: Path, log_path: Path, cw
     if nprocs is not None and nprocs > 1:
         if partition is None:
             raise ValueError("a parallel run needs a partition config")
-        cmd = [str(find_mpirun(mpirun)), "-n", str(nprocs)] + cmd + [str(partition)]
         env = _python_env(_mpi_env(nprocs))
+        keep_path = ([shutil.which("env") or "/usr/bin/env", "PATH=" + env["PATH"]]
+                     if env.get("PATH") else [])
+        cmd = [str(find_mpirun(mpirun)), "-n", str(nprocs)] + keep_path + cmd + [str(partition)]
     with open(log_path, "w") as log:
         log.write("$ " + " ".join(cmd) + f"\n# cwd: {cwd}\n")
         log.flush()
@@ -225,7 +248,12 @@ def run_ngen(ngen: Path, hydrofabric, realization_path: Path, log_path: Path, cw
     if proc.returncode != 0:
         raise NgenRunError(f"ngen exited with status {proc.returncode}; last lines of {log_path}:\n"
                            + _tail(log_path), log_path)
-    skipped = scan_log(log_path.read_text(errors="replace"))
+    text = log_path.read_text(errors="replace")
+    failed = routing_failure(text) if routing else None
+    if failed:
+        raise NgenRunError(f"t-route failed ({failed!r}); last lines of {log_path}:\n"
+                           + _tail(log_path), log_path)
+    skipped = scan_log(text)
     if skipped:
         raise NgenRunError(f"ngen skipped parameter(s) {', '.join(sorted(set(skipped)))}: their "
                            f"values were not applied, so the results are not what was asked for. "
@@ -269,3 +297,57 @@ class RunResult:
                          skipinitialspace=True)
         df["time"] = pd.to_datetime(df["time"])
         return df
+
+    # ------------------------------------------------------------ routing (t-route)
+    @property
+    def routing_config(self) -> Path:
+        """The t-route YAML this run used (``routing_config.yaml``)."""
+        return self.run_dir / ROUTING_CONFIG
+
+    def _stream_files(self) -> List[Path]:
+        folder = self.run_dir / STREAM_OUTPUT_DIR
+        files = sorted(folder.glob("*.nc"))
+        if not files:
+            others = sorted(p.name for p in folder.glob("*")) if folder.is_dir() else []
+            raise FileNotFoundError(
+                f"no t-route stream output (*.nc) in {folder}"
+                + (f"; found {others[:3]}: only stream_output_type '.nc' is read" if others else
+                   "; was the run routed (a routing block, and not drop_routing=True)?"))
+        return files
+
+    def routing(self) -> pd.DataFrame:
+        """Routed flow for every segment: ``time, feature_id, flow, velocity, depth``.
+
+        One row per segment and time, from t-route's ``stream_output``
+        (``flow`` in m3/s, ``velocity`` in m/s, ``depth`` in m). ``feature_id``
+        is the number of the hydrofabric's ``wb-``/``cat-`` id. t-route labels
+        each value with the end of its interval, so the first time is
+        ``start_time + output_interval``.
+        """
+        return read_stream_output(self._stream_files())
+
+    def segment(self, segment_id: Union[int, str]) -> pd.DataFrame:
+        """:meth:`routing` for one segment (``11223``, ``"wb-11223"`` or ``"cat-11223"``)."""
+        m = re.fullmatch(r"(?:(?:wb|cat)-)?(\d+)", str(segment_id).strip(), re.IGNORECASE)
+        if not m:
+            raise ValueError(f"not a segment id: {segment_id!r} (use 11223, 'wb-11223' or "
+                             f"'cat-11223')")
+        df = self.routing()
+        sel = df[df["feature_id"] == int(m.group(1))].reset_index(drop=True)
+        if sel.empty:
+            ids = sorted(df["feature_id"].unique())
+            raise KeyError(f"segment {segment_id!r} is not in the routed output; segments: "
+                           f"{ids[:10]}{' ...' if len(ids) > 10 else ''}")
+        return sel
+
+    def chanobs(self) -> pd.DataFrame:
+        """t-route's flow at gaged segments (``Chanobs.nc``): ``time, feature_id, streamflow``.
+
+        Empty when no routed segment has a gage. The file is the one the run's
+        ``routing_config.yaml`` names (``chanobs_output``).
+        """
+        path = chanobs_path(self.routing_config) if self.routing_config.is_file() else None
+        if path is None or not path.is_file():
+            raise FileNotFoundError(f"no t-route Chanobs output for {self.run_dir}; the run was "
+                                    f"not routed, or its t-route config has no chanobs_output")
+        return read_chanobs(path)

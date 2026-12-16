@@ -25,6 +25,9 @@ _EXPORTS = {
     "RunResult": "runner",
     "NgenRunError": "runner",
     "find_ngen": "runner",
+    "write_routing_config": "routing",
+    "build_routing_config": "routing",
+    "routing_timesteps": "routing",
 }
 
 __all__ = list(_EXPORTS)

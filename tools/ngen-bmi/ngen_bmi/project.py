@@ -43,6 +43,7 @@ from .localize import local_config_edits, localize_libraries
 from .realization import (ID_PATTERN, ModuleRef, absolutize, catchment_override, get_at,
                           iter_modules, resolve_id)
 from .registry import keys_for_model_type, load_registry
+from .routing import build_routing_config, write_routing_config
 from .runner import (RunResult, check_features, find_ngen, find_partition_generator,
                      generate_partitions, partition_count, required_features, run_ngen)
 
@@ -497,8 +498,24 @@ class Project:
             cfg.write(dest)
         return dest
 
-    def _build(self, run_dir: Path, drop_routing: bool) -> Tuple[Path, Dict, List[_Check]]:
+    def _check_routing_overrides(self, drop_routing: bool,
+                                 routing_overrides: Optional[Dict]) -> None:
+        if routing_overrides and (drop_routing or "routing" not in self.realization):
+            raise ValueError("routing_overrides needs a routed run: the realization has no "
+                             "routing block" if "routing" not in self.realization else
+                             "routing_overrides needs a routed run, not drop_routing=True")
+
+    def _routing_source(self) -> str:
+        """The realization's t-route YAML (absolute, see :func:`absolutize`)."""
+        src = (self.realization.get("routing") or {}).get("t_route_config_file_with_path")
+        if not src:
+            raise ValueError("the realization's routing block has no t_route_config_file_with_path")
+        return src
+
+    def _build(self, run_dir: Path, drop_routing: bool,
+               routing_overrides: Optional[Dict] = None) -> Tuple[Path, Dict, List[_Check]]:
         """Write configs and realization.json into ``run_dir``; return what to validate."""
+        self._check_routing_overrides(drop_routing, routing_overrides)
         run_dir.mkdir(parents=True, exist_ok=True)
         real = copy.deepcopy(self.realization)
         glob_block = real["global"]
@@ -607,6 +624,11 @@ class Project:
         real["output_root"] = str(run_dir) + "/"
         if drop_routing:
             real.pop("routing", None)
+        elif "routing" in real:
+            # t-route gets its own copy of the YAML: input paths absolute, all its
+            # files in run_dir, start_datetime and nts from the time block.
+            real["routing"]["t_route_config_file_with_path"] = str(write_routing_config(
+                self._routing_source(), run_dir, self.root, real["time"], routing_overrides))
         path = run_dir / "realization.json"
         path.write_text(json.dumps(real, indent=2) + "\n", encoding="utf-8")
         rows = []
@@ -618,9 +640,14 @@ class Project:
         (run_dir / "changes.json").write_text(json.dumps(rows, indent=2) + "\n", encoding="utf-8")
         return path, real, checks
 
-    def write(self, run_dir: PathLike, drop_routing: bool = False) -> Path:
-        """Write ``realization.json`` and edited configs into ``run_dir``; return the realization."""
-        return self._build(Path(run_dir).resolve(), drop_routing)[0]
+    def write(self, run_dir: PathLike, drop_routing: bool = False,
+              routing_overrides: Optional[Dict] = None) -> Path:
+        """Write ``realization.json`` and edited configs into ``run_dir``; return the realization.
+
+        With a ``routing`` block (and not ``drop_routing``) it also writes
+        ``routing_config.yaml``, t-route's config for this run (see :meth:`run`).
+        """
+        return self._build(Path(run_dir).resolve(), drop_routing, routing_overrides)[0]
 
     # ------------------------------------------------------------ validation
     def _validate_checks(self, checks: List[_Check]) -> List[str]:
@@ -666,7 +693,7 @@ class Project:
         whose effect is unproven.
         """
         with tempfile.TemporaryDirectory(prefix="ngen_bmi_validate_") as tmp:
-            _, _, checks = self._build(Path(tmp), drop_routing=False)
+            _, _, checks = self._build(Path(tmp), drop_routing=True)     # checks models only
             return self._validate_checks(checks)
 
     # ------------------------------------------------------------ running
@@ -674,7 +701,8 @@ class Project:
             ngen: Optional[PathLike] = None, overwrite: bool = False,
             timeout: Optional[float] = None, nprocs: Optional[int] = None,
             partition: Optional[PathLike] = None,
-            mpirun: Optional[PathLike] = None) -> RunResult:
+            mpirun: Optional[PathLike] = None,
+            routing_overrides: Optional[Dict] = None) -> RunResult:
         """Write the run into ``run_dir``, validate it, and run ngen.
 
         ngen runs with :attr:`root` as its working directory; its output and
@@ -686,11 +714,30 @@ class Project:
         given (``nprocs`` defaults to its partition count), otherwise
         ``partitionGenerator`` writes one. Either way it is kept in ``run_dir``
         as ``partitions_<nprocs>.json``. ``nprocs`` of ``None`` or 1 is a serial run.
+
+        A realization with a ``routing`` block runs t-route after the
+        simulation (the binary needs ``NGEN_WITH_ROUTING``; ``drop_routing=True``
+        runs without it). t-route gets ``run_dir/routing_config.yaml``, a copy of
+        the realization's YAML with its input paths made absolute, the output
+        folders t-route's config defines moved to ``run_dir`` (routed flow per
+        segment in ``run_dir/troute``), and ``start_datetime``, ``nts`` and
+        ``qts_subdivisions`` taken from the realization's ``time`` block.
+        ``routing_overrides`` is merged into that YAML as nested dicts, e.g.
+        ``{"compute_parameters": {"cpu_pool": 2}}`` (see
+        :func:`~ngen_bmi.routing.build_routing_config`). The config is checked
+        before an earlier run in ``run_dir`` is removed. Read the routed flow
+        with :meth:`RunResult.routing`.
         """
+        self._check_routing_overrides(drop_routing, routing_overrides)
         nprocs = self._resolve_nprocs(nprocs, partition)
         # Read it now: with overwrite=True the file may live in run_dir, which is removed below.
         partition_bytes = Path(partition).read_bytes() if partition is not None else None
         run_dir = Path(run_dir).resolve()
+        binary = find_ngen(ngen)
+        if not drop_routing and "routing" in self.realization:
+            # Before an earlier run is removed: a bad t-route config must not cost it.
+            build_routing_config(self._routing_source(), run_dir, self.root,
+                                 self.realization.get("time", {}), routing_overrides)
         if run_dir.exists() and any(run_dir.iterdir()):
             if not overwrite:
                 raise FileExistsError(f"{run_dir} is not empty; pass overwrite=True to replace "
@@ -699,8 +746,7 @@ class Project:
                 raise FileExistsError(f"{run_dir} does not look like an ngen_bmi run "
                                       f"(no realization.json); not removing it")
             shutil.rmtree(run_dir)
-        binary = find_ngen(ngen)
-        path, real, checks = self._build(run_dir, drop_routing)
+        path, real, checks = self._build(run_dir, drop_routing, routing_overrides)
         needed = required_features(real, {self.hydrofabric.catchments, self.hydrofabric.nexus})
         if nprocs > 1:
             needed.append("NGEN_WITH_MPI")
@@ -716,7 +762,7 @@ class Project:
                 generate_partitions(find_partition_generator(binary), self.hydrofabric, parts,
                                     nprocs, run_dir / "partition.log", timeout)
         run_ngen(binary, self.hydrofabric, path, run_dir / "ngen.log", self.root, timeout,
-                 nprocs=nprocs, partition=parts, mpirun=mpirun)
+                 nprocs=nprocs, partition=parts, mpirun=mpirun, routing="routing" in real)
         return RunResult(run_dir)
 
     def _resolve_nprocs(self, nprocs: Optional[int], partition: Optional[PathLike]) -> int:
