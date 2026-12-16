@@ -393,7 +393,7 @@ p.run("runs/pool4", routing_overrides={"compute_parameters": {"cpu_pool": 4}})
 p.run("runs/dt60", routing_overrides={
     "compute_parameters": {"forcing_parameters": {"dt": 60}}})          # nts re-derived
 p.run("runs/logs", routing_overrides={
-    "log_parameters": {"log_directory": "troute_logs/"}})               # run_dir/troute_logs/
+    "log_parameters": {"log_directory": "logs/"}})       # any value: LOG_*.log goes to run_dir
 p.write("runs/look", routing_overrides={...})    # inspect the YAML without running ngen
 ```
 
