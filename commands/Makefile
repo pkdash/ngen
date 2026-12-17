@@ -659,6 +659,10 @@ install-ngen-bmi:
 #      cmake_build/ngen (or $$NGEN_BIN) built with BMI C and Fortran;
 #   4. routed runs (-m routing), which skip themselves without an ngen built
 #      with routing and t-route in $(VENV) (install-troute configure-routing build).
+# Layers 3 and 4 skip themselves at module level, so pytest then collects no
+# test and exits 5. That counts as a skip here, not a failure: a build without
+# routing (or without ngen) still passes. Layers 1 and 2 always have tests, so
+# an exit of 5 there stays a failure.
 # TOPMODEL's wrapper test needs a libtopmodelbmi.so with the get_var_nbytes
 # fix (see topmodel-issue-ticket.md); an unfixed library fails the catalog check. Here,
 # unlike bmi-io, the caller's LD_LIBRARY_PATH comes first, so a fixed library
@@ -697,6 +701,7 @@ test-ngen-bmi:
 	default_config SMP pymt_smp extern/SoilMoistureProfiles/SoilMoistureProfiles/configs/config_conceptual.txt; \
 	default_config SFT pymt_sft extern/SoilFreezeThaw/SoilFreezeThaw/configs/laramie_config.txt extern/SoilFreezeThaw/SoilFreezeThaw; \
 	default_config LASAM pymt_lasam extern/lgar-c/LGAR-C/configs/config_lasam_Phillipsburg.txt extern/lgar-c/LGAR-C; \
+	skippable_pytest() { $$py -m pytest "$$@"; rc=$$?; [ $$rc -eq 0 ] || [ $$rc -eq 5 ]; }; \
 	export BMI_SETUP_FORCING_CSV="$${BMI_SETUP_FORCING_CSV:-$(NGEN_BMI_FORCING)}"; \
 	echo "== 1. ngen_bmi unit tests"; \
 	$$py -m pytest -q tools/ngen-bmi -m "not ngen" || failed=1; \
@@ -710,9 +715,9 @@ test-ngen-bmi:
 	    echo "SKIP bmi_setup unit and wrapper tests: installed without its source; use install-ngen-bmi BMI_SETUP=/path/to/BMI/bmi_setup"; \
 	fi; \
 	echo "== 3. ngen integration"; \
-	$$py -m pytest -q -rs tools/ngen-bmi -m "ngen and not routing" || failed=1; \
+	skippable_pytest -q -rs tools/ngen-bmi -m "ngen and not routing" || failed=1; \
 	echo "== 4. routed runs (t-route)"; \
-	$$py -m pytest -q -rs tools/ngen-bmi -m routing || failed=1; \
+	skippable_pytest -q -rs tools/ngen-bmi -m routing || failed=1; \
 	exit $$failed
 
 .PHONY: ngen-bmi-example
