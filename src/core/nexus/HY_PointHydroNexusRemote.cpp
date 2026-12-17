@@ -158,7 +158,8 @@ double HY_PointHydroNexusRemote::get_downstream_flow(std::string catchment_id, t
         while ( stored_receives.size() > 0 )
     	{
     		process_communications();
-    		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    		if ( stored_receives.size() > 0 )
+    			std::this_thread::sleep_for(std::chrono::milliseconds(1));
     	}
     }
     
@@ -197,7 +198,7 @@ void HY_PointHydroNexusRemote::add_upstream_flow(double val, std::string catchme
 
 		    // fill the message buffer
 		    stored_sends.back().buffer->time_step = t;
-		    stored_sends.back().buffer->catchment_id = std::stoi( id.substr( id.find(hy_features::identifiers::seperator)+1 ) );
+		    stored_sends.back().buffer->catchment_id = std::stoi( id.substr( id.find(hy_features::identifiers::separator)+1 ) );
 
 		    // get the correct amount of flow using the inherted function this means are local bookkeeping is accurate
 		    stored_sends.back().buffer->flow = HY_PointHydroNexus::get_downstream_flow(id, t, 100.0);;
@@ -220,7 +221,8 @@ void HY_PointHydroNexusRemote::add_upstream_flow(double val, std::string catchme
 		    while ( stored_sends.size() > 0 )
 		    {
 		    	process_communications();  
-		    	std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		    	if ( stored_sends.size() > 0 )
+		    		std::this_thread::sleep_for(std::chrono::milliseconds(1));
 		    }		
 		}
 	}
