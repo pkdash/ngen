@@ -50,8 +50,19 @@ SFT_LIB       := $(ROOT)/$(SFT_BUILD_DIR)/libsftbmi.so
 SMP_LIB       := $(ROOT)/$(SMP_BUILD_DIR)/libsmpbmi.so
 SNOW17_LIB    := $(ROOT)/extern/snow17/cmake_build/libsnow17bmi.so
 TOPMODEL_LIB  := $(ROOT)/extern/topmodel/cmake_build/libtopmodelbmi.so
-UEB_LIB       := $(ROOT)/extern/ueb-bmi/cmake_build/src/libbmiuebcxx.so
-BMI_WRAPPER_LIB_DIRS := $(ROOT)/extern/cfe/cmake_build:$(ROOT)/extern/noah-owp-modular/cmake_build:$(ROOT)/extern/lgar-c/cmake_build:$(ROOT)/extern/evapotranspiration/evapotranspiration/cmake_build:$(ROOT)/extern/sac-sma/cmake_build:$(ROOT)/$(SFT_BUILD_DIR):$(ROOT)/$(SMP_BUILD_DIR):$(ROOT)/extern/snow17/cmake_build:$(ROOT)/extern/topmodel/cmake_build:$(ROOT)/extern/ueb-bmi/cmake_build/src:$(BOOST_BUILT)/lib:$(EWTS_PREFIX)/lib
+# UEB is an add-on, not part of ngen's build: install-ueb runs ueb_bmi's own
+# scripts/build_for_ngen.sh (no root needed) into $(UEB_PREFIX), the same way a
+# user would next to an administrator-installed ngen. UEB_DIR may be any ueb_bmi
+# clone; the default is the extern/ueb-bmi checkout.
+# (a relative UEB_DIR is taken from the repo root)
+UEB_DIR       ?= extern/ueb-bmi
+override UEB_DIR := $(abspath $(if $(filter /%,$(UEB_DIR)),$(UEB_DIR),$(ROOT)/$(UEB_DIR)))
+UEB_PREFIX    ?= $(HOME)/.local/ueb
+UEB_LIB       := $(UEB_PREFIX)/lib/libbmiuebcxx.so
+# ngen_bmi looks up a realization's missing library_file by name in these
+# folders first (then extern builds, then ~/.local/*/lib); keep the caller's own.
+export NGEN_BMI_LIBRARY_PATH := $(if $(filter $(UEB_PREFIX)/lib,$(subst :, ,$(NGEN_BMI_LIBRARY_PATH))),$(NGEN_BMI_LIBRARY_PATH),$(UEB_PREFIX)/lib$(if $(NGEN_BMI_LIBRARY_PATH),:$(NGEN_BMI_LIBRARY_PATH)))
+BMI_WRAPPER_LIB_DIRS := $(ROOT)/extern/cfe/cmake_build:$(ROOT)/extern/noah-owp-modular/cmake_build:$(ROOT)/extern/lgar-c/cmake_build:$(ROOT)/extern/evapotranspiration/evapotranspiration/cmake_build:$(ROOT)/extern/sac-sma/cmake_build:$(ROOT)/$(SFT_BUILD_DIR):$(ROOT)/$(SMP_BUILD_DIR):$(ROOT)/extern/snow17/cmake_build:$(ROOT)/extern/topmodel/cmake_build:$(UEB_PREFIX)/lib
 
 # Noah-OWP-Modular. Unlike CFE, extern/noah-owp-modular is not a standalone
 # CMake project: its CMakeLists only links iso_c_bmi and skips NetCDF
@@ -74,7 +85,7 @@ MODEL        ?= cfe
 WORKDIR      ?=
 
 # Targets `make build` passes to cmake --build. Override per configuration, e.g.
-#     make -C commands build TARGETS="ngen bmiuebcxx surfacebmi"
+#     make -C commands build TARGETS="ngen surfacebmi"
 TARGETS      ?= ngen testbmicppmodel
 
 # MPI=ON builds the MPI-enabled ngen with any configure-* target, e.g.
@@ -95,14 +106,6 @@ COMMON_FLAGS := -DCMAKE_BUILD_TYPE=Debug \
                 -DNGEN_WITH_UDUNITS:BOOL=ON \
                 -DNGEN_WITH_MPI:BOOL=$(MPI)
 
-# Works around two bugs in extern/ueb-bmi's own CMakeLists.txt that otherwise
-# break NetCDF detection when NGEN_WITH_NETCDF is on.
-UEB_FLAGS    := -DNGEN_WITH_EXTERN_UEB:BOOL=ON \
-                -Dewts_DIR=$(EWTS_PREFIX)/lib/cmake/ewts \
-                -DCMAKE_POLICY_DEFAULT_CMP0057=NEW \
-                -DNETCDF_C_LIB_DIR=/usr/lib/$$(gcc -dumpmachine) \
-                -DNETCDF_C_INCLUDE_DIR=/usr/include
-
 # ---------------------------------------------------------------------------
 # Preflight guards (shell snippets reused across recipes)
 # ---------------------------------------------------------------------------
@@ -121,13 +124,7 @@ endef
 
 define require_boost_built
 	@[ -r "$(BOOST_BUILT)/include/boost/version.hpp" ] || { \
-	    echo "ERROR: $(BOOST_BUILT) has no readable boost/version.hpp — UEB needs the compiled Boost. Run (or re-run to completion) 'make -C commands setup-boost'."; \
-	    exit 1; }
-endef
-
-define require_ewts
-	@[ -d "$(EWTS_PREFIX)" ] || { \
-	    echo "ERROR: $(EWTS_PREFIX) not found. Run 'make -C commands setup-ewts' first."; \
+	    echo "ERROR: $(BOOST_BUILT) has no readable boost/version.hpp — install-ueb needs the compiled Boost. Run (or re-run to completion) 'make -C commands setup-boost'."; \
 	    exit 1; }
 endef
 
@@ -143,8 +140,8 @@ help:
 	@echo
 	@echo "Setup (once per container):"
 	@echo "  setup-venv          Create $(VENV) with numpy<2.0 and init extern/pybind11"
-	@echo "  setup-boost         Build+install Boost with serialization to $(BOOST_BUILT)  [UEB]"
-	@echo "  setup-ewts          Build+install EWTS to $(EWTS_PREFIX)                      [UEB]"
+	@echo "  setup-boost         Build+install Boost with serialization to $(BOOST_BUILT)  [UEB add-on]"
+	@echo "  setup-ewts          Build+install EWTS to $(EWTS_PREFIX) (optional; install-ueb builds its own)"
 	@echo "  install-troute      Build t-route (extern/t-route) into $(VENV)           [routing]"
 	@echo "                        FORCE=1 rebuilds it"
 	@echo
@@ -154,8 +151,7 @@ help:
 	@echo "  configure-python    + BMI-C and embedded Python (turns routing on)   needs: setup-venv"
 	@echo "  configure-fortran   + BMI-C and BMI-Fortran / Noah-OWP-Modular"
 	@echo "  configure-routing   configure-fortran + Python and t-route routing  needs: setup-venv, install-troute"
-	@echo "  configure-ueb       + BMI-C and UEB                    needs: setup-boost, setup-ewts"
-	@echo "  configure-all       Everything above at once           needs: all three setup targets"
+	@echo "  configure-all       BMI-C, BMI-Fortran and Python at once  needs: setup-venv"
 	@echo
 	@echo "Build:"
 	@echo "  build               Configure if needed, then build TARGETS (default: $(TARGETS)) and partitionGenerator"
@@ -167,9 +163,14 @@ help:
 	@echo "  rebuild             clean, then build"
 	@echo "  show-config         Print the optional components the current $(BUILD_DIR) was configured with"
 	@echo
+	@echo "Add-ons (built outside ngen; work with every configuration):"
+	@echo "  install-ueb         Build the UEB snow model (EWTS + UEB) into UEB_PREFIX=$(UEB_PREFIX)"
+	@echo "                        with ueb_bmi's scripts/build_for_ngen.sh; needs: setup-boost"
+	@echo "                        UEB_DIR=<ueb_bmi clone> (default extern/ueb-bmi); alias: build-ueb-lib"
+	@echo
 	@echo "BMI wrapper tooling (Python introspection; does not affect the ngen binary):"
 	@echo "  build-*-lib           Build an individual wrapper's native BMI library"
-	@echo "  build-bmi-wrapper-libs Build native BMI libraries for all ten wrappers"
+	@echo "  build-bmi-wrapper-libs Build native BMI libraries for all ten wrappers (UEB via install-ueb)"
 	@echo "  install-bmi-wrappers  pip install each wrapper whose native library exists"
 	@echo "                        FORCE=1 rebuilds already-installed wrappers"
 	@echo "  bmi-io                Query a model: MODEL=cfe|noah|lasam|pet|sac_sma|sft|smp|snow17|topmodel|ueb"
@@ -191,8 +192,8 @@ help:
 	@echo "                        or PREP_ARGS=\"<cli args>\" for any other subset/options"
 	@echo
 	@echo "Build targets per configuration:"
-	@echo "  default   TARGETS=\"ngen testbmicppmodel\"       ueb   TARGETS=\"ngen bmiuebcxx\""
-	@echo "  python    TARGETS=\"ngen\"                        all   TARGETS=\"ngen bmiuebcxx surfacebmi\""
+	@echo "  default   TARGETS=\"ngen testbmicppmodel\"       all   TARGETS=\"ngen surfacebmi\""
+	@echo "  python    TARGETS=\"ngen\""
 	@echo "  routing   TARGETS=\"ngen\""
 	@echo "  fortran   TARGETS=\"ngen\"  (test_bmi_fortran does not compile — pre-existing)"
 
@@ -343,34 +344,20 @@ configure-routing:
 	    -DNGEN_WITH_PYTHON:BOOL=ON \
 	    -DNGEN_WITH_ROUTING:BOOL=ON
 
-# UEB (bmi_c++ snow model). Python is OFF because UEB needs nothing from it.
-.PHONY: configure-ueb
-configure-ueb:
-	$(require_boost_built)
-	$(require_ewts)
-	cd $(ROOT) && cmake -S . -B $(BUILD_DIR) $(COMMON_FLAGS) \
-	    -DBOOST_ROOT=$(BOOST_BUILT) \
-	    -DNGEN_WITH_BMI_C:BOOL=ON \
-	    -DNGEN_WITH_BMI_FORTRAN:BOOL=OFF \
-	    -DNGEN_WITH_PYTHON:BOOL=OFF \
-	    $(UEB_FLAGS)
-
-# Every model component this image supports at once. Uses the compiled Boost
-# since UEB needs it, and that install serves the rest too. MPI stays opt-in
-# (MPI=ON), as with every configure target. Not included: SMP/SoilFreezeThaw
-# (untested here).
+# Every BMI flavour ngen supports at once (C/C++, Fortran, Python). UEB is not
+# configured here: it is an add-on built outside ngen (install-ueb). MPI stays
+# opt-in (MPI=ON), as with every configure target. Not included:
+# SMP/SoilFreezeThaw (untested here).
 .PHONY: configure-all
 configure-all:
 	$(require_venv)
-	$(require_boost_built)
-	$(require_ewts)
+	$(require_boost_headers)
 	cd $(ROOT) && source $(VENV)/bin/activate && \
 	cmake -S . -B $(BUILD_DIR) $(COMMON_FLAGS) \
-	    -DBOOST_ROOT=$(BOOST_BUILT) \
+	    -DBOOST_ROOT="$(BOOST_ROOT)" \
 	    -DNGEN_WITH_BMI_C:BOOL=ON \
 	    -DNGEN_WITH_BMI_FORTRAN:BOOL=ON \
-	    -DNGEN_WITH_PYTHON:BOOL=ON \
-	    $(UEB_FLAGS)
+	    -DNGEN_WITH_PYTHON:BOOL=ON
 
 # The "configure if needed" behaviour: because this is a real file target used
 # as an order-only prerequisite below, the default configure runs only when
@@ -387,7 +374,7 @@ $(CACHE):
 show-config:
 	@[ -f $(CACHE) ] || { echo "$(BUILD_DIR) is not configured yet."; exit 1; }
 	@echo "Active $(BUILD_DIR) configuration:"
-	@grep -E "^NGEN_WITH_(BMI_C|BMI_FORTRAN|PYTHON|ROUTING|MPI|EXTERN_UEB):" $(CACHE) | sed "s/^/  /"
+	@grep -E "^NGEN_WITH_(BMI_C|BMI_FORTRAN|PYTHON|ROUTING|MPI):" $(CACHE) | sed "s/^/  /"
 
 .PHONY: build
 build: | $(CACHE)
@@ -417,6 +404,37 @@ clean:
 rebuild:
 	@$(MAKE) -f $(MAKEFILE_PATH) clean
 	@$(MAKE) -f $(MAKEFILE_PATH) build
+
+# ---------------------------------------------------------------------------
+# Add-ons
+#
+# Models that ngen's CMake does not build. ngen loads them at run time from
+# the realization's library_file, so they work with every configure target.
+# Each is built by the model's own no-root script into a user prefix; see
+# doc/ADDING_A_MODEL_TO_AN_INSTALLED_NGEN.md.
+# ---------------------------------------------------------------------------
+
+.PHONY: install-ueb build-ueb-lib
+# Builds UEB the way a user does next to an installed ngen (ueb_bmi's README,
+# "Installing UEB for an existing ngen"): EWTS + UEB into $(UEB_PREFIX), with an
+# RPATH so ngen loads it without LD_LIBRARY_PATH. Reuses the image's compiled
+# Boost and this checkout's EWTS and bmi-cxx sources instead of downloading.
+install-ueb:
+	$(require_boost_built)
+	cd $(ROOT) && for sub in extern/ewts extern/bmi-cxx \
+	    $(if $(filter $(ROOT)/extern/ueb-bmi,$(UEB_DIR)),extern/ueb-bmi); do \
+	    [ -e "$$sub/.git" ] || git submodule update --init -- "$$sub" || exit 1; \
+	done && \
+	[ -x "$(UEB_DIR)/scripts/build_for_ngen.sh" ] || { \
+	    echo "ERROR: $(UEB_DIR) has no scripts/build_for_ngen.sh; it needs ueb_bmi's ueb-bmi-data-prep branch (git submodule update -- extern/ueb-bmi)."; \
+	    exit 1; } && \
+	"$(UEB_DIR)/scripts/build_for_ngen.sh" \
+	    PREFIX="$(UEB_PREFIX)" BOOST_ROOT="$(BOOST_BUILT)" \
+	    EWTS_SRC="$(ROOT)/extern/ewts" BMICXX_INCLUDE_DIRS="$(ROOT)/extern/bmi-cxx" JOBS=$(JOBS)
+
+# Old name, kept so the VS Code "build a wrapper library" picker, which runs
+# build-<model>-lib, keeps working.
+build-ueb-lib: install-ueb
 
 # ---------------------------------------------------------------------------
 # BMI wrapper tooling
@@ -506,19 +524,6 @@ build-topmodel-lib:
 	cmake -S extern/topmodel -B extern/topmodel/cmake_build && \
 	cmake --build extern/topmodel/cmake_build --target topmodelbmi -- -j $(JOBS)
 
-.PHONY: build-ueb-lib
-build-ueb-lib:
-	$(require_boost_built)
-	$(require_ewts)
-	cd $(ROOT) && git submodule update --init --recursive -- extern/ueb-bmi extern/bmi-cxx && \
-	cmake -S extern/ueb-bmi -B extern/ueb-bmi/cmake_build \
-	    -DBOOST_ROOT=$(BOOST_BUILT) \
-	    -Dewts_DIR=$(EWTS_PREFIX)/lib/cmake/ewts \
-	    -DCMAKE_POLICY_DEFAULT_CMP0057=NEW \
-	    -DNETCDF_C_LIB_DIR=/usr/lib/$$(gcc -dumpmachine) \
-	    -DNETCDF_C_INCLUDE_DIR=/usr/include && \
-	cmake --build extern/ueb-bmi/cmake_build --target bmiuebcxx -- -j $(JOBS)
-
 .PHONY: build-bmi-wrapper-libs
 build-bmi-wrapper-libs:
 	@$(MAKE) -f $(MAKEFILE_PATH) build-cfe-lib
@@ -530,7 +535,7 @@ build-bmi-wrapper-libs:
 	@$(MAKE) -f $(MAKEFILE_PATH) build-smp-lib
 	@$(MAKE) -f $(MAKEFILE_PATH) build-snow17-lib
 	@$(MAKE) -f $(MAKEFILE_PATH) build-topmodel-lib
-	@$(MAKE) -f $(MAKEFILE_PATH) build-ueb-lib
+	@$(MAKE) -f $(MAKEFILE_PATH) install-ueb
 
 # FORCE=1 rebuilds wrappers that are already installed. Without it, pip sees
 # the same name and version installed and silently keeps the old build (the
@@ -561,7 +566,7 @@ install-bmi-wrappers:
 	    fi; \
 	    echo "Installing $$distribution"; \
 	    if env "$$@" LD_LIBRARY_PATH="$(BMI_WRAPPER_LIB_DIRS):$$LD_LIBRARY_PATH" \
-	        LIBRARY_PATH="$(BOOST_BUILT)/lib:$(EWTS_PREFIX)/lib:$$LIBRARY_PATH" \
+	        LIBRARY_PATH="$(BOOST_BUILT)/lib:$(UEB_PREFIX)/ewts/lib:$$LIBRARY_PATH" \
 	        $(VENV)/bin/pip install $(PIP_FORCE) "$$requirement"; then \
 	        echo "Installed $$distribution"; \
 	    else \
@@ -604,10 +609,10 @@ install-bmi-wrappers:
 	install_wrapper pymt_topmodel "$(TOPMODEL_LIB)" build-topmodel-lib \
 	    TOPMODEL_ROOT="$(ROOT)/extern/topmodel/topmodel" \
 	    TOPMODEL_LIB_DIR="$(ROOT)/extern/topmodel/cmake_build"; \
-	install_wrapper pymt_ueb "$(UEB_LIB)" build-ueb-lib \
-	    UEB_ROOT="$(ROOT)/extern/ueb-bmi" UEB_LIB_DIR="$(ROOT)/extern/ueb-bmi/cmake_build/src" \
-	    UEB_RPATH="$(ROOT)/extern/ueb-bmi/cmake_build/src" \
-	    CPLUS_INCLUDE_PATH="$(EWTS_PREFIX)/include:$(BOOST_BUILT)/include:$$CPLUS_INCLUDE_PATH"; \
+	install_wrapper pymt_ueb "$(UEB_LIB)" install-ueb \
+	    UEB_ROOT="$(UEB_DIR)" UEB_INCLUDE_DIR="$(UEB_PREFIX)/include" \
+	    UEB_LIB_DIR="$(UEB_PREFIX)/lib" UEB_RPATH="$(UEB_PREFIX)/lib" \
+	    CPLUS_INCLUDE_PATH="$(UEB_PREFIX)/ewts/include:$(BOOST_BUILT)/include:$$CPLUS_INCLUDE_PATH"; \
 	echo "wrappers ready:"; \
 	if ! LD_LIBRARY_PATH="$(BMI_WRAPPER_LIB_DIRS):$$LD_LIBRARY_PATH" \
 	    $(VENV)/bin/python tools/bmi-wrappers/bmi_introspect.py list; then failed=1; fi; \

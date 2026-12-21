@@ -17,18 +17,46 @@ from typing import Callable, Dict, Iterator, Optional
 
 from .registry import REPO_ROOT
 
-__all__ = ["LIBRARY_DIRS", "find_library", "localize_libraries", "local_config_edits"]
+__all__ = ["LIBRARY_DIRS", "LIBRARY_PATH_ENV", "USER_LIBRARY_DIRS", "find_library", "localize_libraries", "local_config_edits"]
 
 # Where the extern model libraries are built (extern/<model>/cmake_build, or one
 # level deeper, e.g. extern/evapotranspiration/evapotranspiration/cmake_build).
 LIBRARY_DIRS = ("extern/*/cmake_build", "extern/*/*/cmake_build")
 
+#: Colon-separated folders searched first for a library, e.g. an add-on model
+#: built outside this checkout (UEB's build_for_ngen.sh installs to ~/.local/ueb/lib).
+LIBRARY_PATH_ENV = "NGEN_BMI_LIBRARY_PATH"
+
+#: Searched last: the default prefix layout of add-on build scripts (~/.local/<model>/lib).
+USER_LIBRARY_DIRS = ("~/.local/*/lib",)
+
 
 def find_library(name: str, repo_root: Optional[Path] = None) -> Optional[Path]:
-    """The built library called ``name`` in this checkout, if there is one."""
+    """The library called ``name``, if one is found.
+
+    Searched in order: the folders in ``$NGEN_BMI_LIBRARY_PATH``, this checkout's
+    extern builds (:data:`LIBRARY_DIRS`), then :data:`USER_LIBRARY_DIRS`. A folder
+    that does not exist is skipped. So a model built outside ngen (an add-on) is
+    found by name, with no change here, once its folder is on the path or in the
+    default ``~/.local/<model>/lib`` layout.
+    """
+    for folder in os.environ.get(LIBRARY_PATH_ENV, "").split(os.pathsep):
+        if folder:
+            candidate = Path(folder).expanduser() / name
+            if candidate.is_file():
+                return candidate.resolve()
     root = Path(repo_root) if repo_root is not None else REPO_ROOT
     for pattern in LIBRARY_DIRS:
         found = sorted(p for p in root.glob(f"{pattern}/{name}") if p.is_file())
+        if found:
+            return found[0].resolve()
+    try:
+        home = Path.home()
+    except RuntimeError:            # no HOME and no passwd entry
+        return None
+    for pattern in USER_LIBRARY_DIRS:
+        rel = pattern[2:] if pattern.startswith("~/") else pattern
+        found = sorted(p for p in home.glob(f"{rel}/{name}") if p.is_file())
         if found:
             return found[0].resolve()
     return None

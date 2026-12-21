@@ -167,13 +167,14 @@
     "distribution": "pymt_ueb",
     "import_path": "pymt_ueb",
     "class_name": "UEB",
-    "lib_file": "extern/ueb-bmi/cmake_build/src/libbmiuebcxx.so",
+    "lib_file": "${UEB_PREFIX:-~/.local/ueb}/lib/libbmiuebcxx.so",
     "build_env": {
       "UEB_ROOT": "extern/ueb-bmi",
-      "UEB_LIB_DIR": "extern/ueb-bmi/cmake_build/src"
+      "UEB_INCLUDE_DIR": "~/.local/ueb/include",
+      "UEB_LIB_DIR": "~/.local/ueb/lib"
     },
-    "sample_config": "extern/ueb-bmi/examples/bmi_test/data/ueb/control.dat",
-    "working_directory": "extern/ueb-bmi/examples/bmi_test",
+    "sample_config": "extern/ueb-bmi/examples/TWDEF_onecell/control.dat",
+    "working_directory": "extern/ueb-bmi/examples/TWDEF_onecell",
     "realization_model_types": ["bmi_c++_ueb", "ueb"]
   }
 }

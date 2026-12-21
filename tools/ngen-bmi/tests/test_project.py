@@ -505,6 +505,10 @@ def fake_repo(tmp_path, monkeypatch):
     (repo / "extern/cfe/cmake_build/libcfebmi.so.1.0.0").write_text("")
     (repo / NOAH_PARAMS).mkdir(parents=True)
     monkeypatch.setattr(localize, "REPO_ROOT", repo)
+    # find_library also searches $NGEN_BMI_LIBRARY_PATH and ~/.local/*/lib: keep the
+    # developer's own add-on builds out of these tests.
+    monkeypatch.delenv(localize.LIBRARY_PATH_ENV, raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
     return repo
 
 

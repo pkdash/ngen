@@ -11,10 +11,10 @@ ENV DEBIAN_FRONTEND=noninteractive
 # gfortran and libnetcdff-dev go beyond that default so BMI-Fortran
 # (NGEN_WITH_BMI_FORTRAN, which pulls in extern/iso_c_fortran_bmi and
 # Noah-OWP-Modular) can be enabled by just flipping the CMake option, with no
-# image rebuild. gfortran is also what the EWTS/UEB setup task used to
-# apt-install at runtime. libnetcdff-dev is belt-and-braces: an in-ngen Noah
-# build takes the shim's NGEN_IS_MAIN_PROJECT branch and never looks for
-# netcdff, but ngen's CI installs it unconditionally on Linux, so that path is
+# image rebuild. gfortran is also needed by the UEB add-on build
+# (make -C commands install-ueb: EWTS's CMake project enables Fortran).
+# libnetcdff-dev is belt-and-braces: an in-ngen Noah build takes the shim's
+# NGEN_IS_MAIN_PROJECT branch and never looks for netcdff, but ngen's CI installs it unconditionally on Linux, so that path is
 # the better-tested one.
 #
 # openmpi-bin and libopenmpi-dev are there so an MPI ngen

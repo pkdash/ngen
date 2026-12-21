@@ -67,8 +67,9 @@
 	ignore = untracked
 [submodule "extern/ueb-bmi"]
 	path = extern/ueb-bmi
-	url = https://github.com/NGWPC/ueb_bmi.git
+	url = https://github.com/UCHIC/ueb_bmi.git
 	ignore = untracked
+	branch = ueb-bmi-data-prep
 [submodule "extern/ewts"]
 	path = extern/ewts
 	url = https://github.com/NGWPC/nwm-ewts-archive.git

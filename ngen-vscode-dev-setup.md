@@ -139,10 +139,10 @@ Press `Cmd+Shift+B` (Mac) or `Ctrl+Shift+B` (Linux/Windows) to run the default b
 - **CMake: Configure (BMI-C + Fortran/Noah)** — `NGEN_WITH_BMI_C=ON` plus
   `NGEN_WITH_BMI_FORTRAN=ON`, which brings in Noah-OWP-Modular (Python stays OFF, so no venv
   needed); see [BMI-Fortran / Noah-OWP-Modular](#bmi-fortran--noah-owp-modular)
-- **CMake: Configure (BMI-C + UEB)** — BMI-C plus the UEB snow model; needs the two UEB setup tasks
-  run once first, see [UEB](#ueb-snow-model-bmi-c)
-- **CMake: Configure (Everything)** — all of the above in one build; needs all three setup tasks
-  first, see [Everything at once](#everything-at-once)
+- **CMake: Configure (Everything)** — BMI-C, BMI-Fortran and Python in one build; needs the Python
+  venv setup task first, see [Everything at once](#everything-at-once)
+- **Setup: Build UEB add-on** — builds the UEB snow model outside ngen's build, for use with any
+  configuration; see [UEB](#ueb-snow-model-bmi-c-add-on)
 - **Build ngen (CMake)** — the default build task; builds the `ngen` target
 - **Build test_unit (CMake)** — builds the `test_unit` and `test_geopackage` targets
 - **Clean ngen** — `rm -rf cmake_build`
@@ -151,7 +151,7 @@ Press `Cmd+Shift+B` (Mac) or `Ctrl+Shift+B` (Linux/Windows) to run the default b
 The Build tasks depend on **CMake: Configure (if needed)**, an internal helper that runs the
 *default* configure only when `cmake_build` has no `CMakeCache.txt` yet. If you already configured
 with one of the opt-in tasks, it prints which optional components are on and leaves your
-configuration untouched — so `Cmd+Shift+B` after an Everything/Fortran/Python/UEB configure builds
+configuration untouched — so `Cmd+Shift+B` after an Everything/Fortran/Python configure builds
 what you configured, rather than reverting to the default flags. To switch configurations, run
 **Clean ngen** and then the Configure task you want.
 
@@ -342,8 +342,8 @@ run-as-root variables. To run by hand, see `doc/DISTRIBUTED_PROCESSING.md`. As r
 
 ### BMI-Fortran / Noah-OWP-Modular
 
-`gfortran` is in the image, so there is nothing to install and no setup task to run — unlike UEB
-below, Noah-OWP-Modular has no `find_package` dependency and needs no compiled Boost. Run the
+`gfortran` is in the image, so there is nothing to install and no setup task to run:
+Noah-OWP-Modular has no `find_package` dependency and needs no compiled Boost. Run the
 **CMake: Configure (BMI-C + Fortran/Noah)** task, or equivalently:
 
 ```bash
@@ -433,116 +433,53 @@ Things to know:
   the venv's `bin/` first on `PATH`. `ngen_bmi` sets both when it is started from a venv.
   Without them, ngen aborts at startup with `ModuleNotFoundError: No module named 'numpy'`.
 
-### UEB (snow model, BMI-C++)
+### UEB (snow model, BMI-C++ add-on)
 
-UEB (`extern/ueb-bmi`, a pinned submodule — currently pinned at commit
-`5574a89ef2392dcd5d1301b8073d4dc446b934d3`) is loaded through the `bmi_c++` formulation —
-`Bmi_Cpp_Adapter`/`bmi_c++` support is compiled into ngen unconditionally, so there's no
-`NGEN_WITH_BMI_CXX` flag to flip; enabling it is just `-DNGEN_WITH_EXTERN_UEB:BOOL=ON`. It pulls in
-two dependencies the default image doesn't have, neither baked into the Dockerfile since UEB is
-the first component in this repo to need them:
+UEB (`extern/ueb-bmi`, a pinned submodule of
+[UCHIC/ueb_bmi](https://github.com/UCHIC/ueb_bmi), branch `ueb-bmi-data-prep`) is **not built by
+ngen's CMake**. It is an add-on: ngen loads `libbmiuebcxx.so` at run time from the realization's
+`library_file` through the `bmi_c++` formulation, and `bmi_c++` support is compiled into every ngen
+build. So UEB works with any of the configurations above, and needs no ngen reconfigure.
 
-1. **A real Boost build with the `serialization` component.** The default image only unpacks
-   Boost headers to `$BOOST_ROOT` — no other extern model here links a compiled Boost library.
-   Inside the container:
+Why an add-on: on a shared server such as a JupyterHub, ngen is usually installed by an
+administrator, and a user who wants UEB can only build in their own home folder. UEB is built the
+same way here, so the devcontainer exercises the path users take. Its build needs things ngen
+does not: a compiled Boost with the `serialization` library (the image has headers only), NetCDF,
+MPI and EWTS (NGWPC's logging library, which UEB is linked against).
 
-   ```bash
-   cd $BOOST_ROOT
-   ./bootstrap.sh --with-libraries=serialization
-   ./b2 install --prefix=/opt/boost-built
-   ```
+The build recipe lives in ueb_bmi itself, `scripts/build_for_ngen.sh`. It needs no root. It builds
+EWTS and UEB into a prefix (default `~/.local/ueb`), with an RPATH to Boost, EWTS and MPI so ngen
+loads the library without `LD_LIBRARY_PATH`, and ends with an `ldd` check. In the devcontainer:
 
-   Configure with `-DBOOST_ROOT=/opt/boost-built` (or add it to `-DCMAKE_PREFIX_PATH` alongside
-   `$BOOST_ROOT`) so both the headers and the compiled library resolve.
+1. **Setup: Build Boost with serialization (UEB add-on)** — once; `/opt/boost-built`
+2. **Setup: Build UEB add-on** — `make -C commands install-ueb`, which runs the script with this
+   Boost and this checkout's `extern/ewts` and `extern/bmi-cxx` (no downloads)
 
-2. **EWTS** (`extern/ewts`, a pinned submodule of NGWPC's "Error and Warning Trapping System") — a
-   hard, non-optional dependency of UEB's `src/CMakeLists.txt` (`find_package(ewts CONFIG
-   REQUIRED)`; there's no flag to disable it at the pinned UEB commit). EWTS itself needs
-   `gfortran` (already in the image) and MPI dev libraries (its ngen bridge does
-   `find_package(MPI REQUIRED COMPONENTS CXX)`):
+The library is then `~/.local/ueb/lib/libbmiuebcxx.so` (`UEB_PREFIX=<dir>` installs elsewhere;
+`UEB_DIR=<ueb_bmi clone>` builds from another clone). ngen itself still uses only the Boost
+headers at `$BOOST_ROOT`; UEB's compiled Boost is its own, found through its RPATH.
 
-   ```bash
-   apt-get update && apt-get install -y --no-install-recommends libopenmpi-dev openmpi-bin
-   ```
-
-   Build and install it with the ngen bridge enabled. `extern/ewts/INSTALL.md` (upstream) says to
-   configure from `-S runtime`, but at this repo's pinned commit that fails: `runtime/CMakeLists.txt`
-   has no `project()` call of its own, so `CMAKE_PROJECT_VERSION` is unset and
-   `write_basic_package_version_file` errors out. The real `project(ewts VERSION ...)` lives one
-   level up, in `extern/ewts/CMakeLists.txt`, which `add_subdirectory(runtime)`s — configure from
-   there instead. Separately, the ngen bridge (`extern/ewts/integrations/ngen`) `#include`s
-   `boost/property_tree/...` but never calls `find_package(Boost)`, so its headers need to be added
-   explicitly via `CMAKE_CXX_FLAGS`:
-
-   ```bash
-   cmake -B /tmp/ewts-build -S extern/ewts -DCMAKE_BUILD_TYPE=Release -DEWTS_WITH_NGEN=ON \
-         -DCMAKE_CXX_FLAGS="-I${BOOST_ROOT}"
-   cmake --build /tmp/ewts-build -j
-   cmake --install /tmp/ewts-build --prefix /opt/ewts
-   ```
-
-   EWTS also packages a Python wheel as part of this build; upstream docs say it expects Python
-   >= 3.11, though in practice it has built fine against the default image's Ubuntu 22.04 `python3`
-   (3.10) — if it does fail for you, that's the first thing to suspect, and you'd need a venv with
-   a newer interpreter active before configuring.
-
-With both built, configure ngen itself with `-DNGEN_WITH_EXTERN_UEB:BOOL=ON` plus
-`-Dewts_DIR=/opt/ewts/lib/cmake/ewts` (or add `/opt/ewts` to `-DCMAKE_PREFIX_PATH`). Omitting
-`ewts_DIR`/`CMAKE_PREFIX_PATH` fails the configure fast with a clear "the 'ewts' package was not
-found" error rather than a confusing `find_package` failure deep in `extern/ueb-bmi`.
-
-With `NGEN_WITH_NETCDF:BOOL=ON` (the default configure's setting), two more flags are needed:
-
-```bash
-cmake -DCMAKE_BUILD_TYPE=Debug \
-      -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
-      -DBOOST_ROOT=/opt/boost-built \
-      -DNGEN_WITH_TESTS:BOOL=ON \
-      -DNGEN_WITH_NETCDF:BOOL=ON \
-      -DNGEN_WITH_SQLITE:BOOL=ON \
-      -DNGEN_WITH_UDUNITS:BOOL=ON \
-      -DNGEN_WITH_BMI_C:BOOL=ON \
-      -DNGEN_WITH_PYTHON:BOOL=OFF \
-      -DNGEN_WITH_EXTERN_UEB:BOOL=ON \
-      -Dewts_DIR=/opt/ewts/lib/cmake/ewts \
-      -DCMAKE_POLICY_DEFAULT_CMP0057=NEW \
-      -DNETCDF_C_LIB_DIR=/usr/lib/$(gcc -dumpmachine) \
-      -DNETCDF_C_INCLUDE_DIR=/usr/include \
-      -B cmake_build -S .
-```
-
-`NGEN_WITH_PYTHON` is OFF here for the same reason as in the Noah section above: UEB is a `bmi_c++`
-model that needs nothing from Python, and `ON` would fail configure with
-`Could NOT find Python (missing: Python_NumPy_INCLUDE_DIRS NumPy)` unless a `numpy<2.0` venv is
-active in the shell the task runs in. Note that a venv created on a macOS host (e.g. a `.venv/` in
-the repo, which is bind-mounted into the container) is *not* usable inside the Linux container —
-it would have to be created in the container.
-
-The above cmake configuration command for ngen is also wired up as the **CMake: Configure (BMI-C +
-UEB)** VS Code task (with matching **Setup: Build Boost with serialization (UEB)** /
-**Setup: Build and install EWTS (UEB)** tasks for steps 1–2 above) — run those two setup tasks
-(BOOST and EWTS) once, then this configure task (ngen), then the usual **Build ngen (CMake)** task.
+Outside the devcontainer, for example on a JupyterHub, follow "Installing UEB for an existing ngen
+(no root)" in the [ueb_bmi README](https://github.com/UCHIC/ueb_bmi/tree/ueb-bmi-data-prep#installing-ueb-for-an-existing-ngen-no-root).
+[doc/ADDING_A_MODEL_TO_AN_INSTALLED_NGEN.md](doc/ADDING_A_MODEL_TO_AN_INSTALLED_NGEN.md) explains
+what any model built this way needs, with UEB as the example. UEB's input files and realization
+come from ueb_bmi's `ngen_data_prep` tool.
 
 ### Everything at once
 
-For a runtime with every model component this image supports, run the three setup tasks once, in
-this order, then the **CMake: Configure (Everything)** task:
-
-1. **Setup: Python venv (numpy<2)** — `.venv-linux` + `extern/pybind11`
-2. **Setup: Build Boost with serialization (UEB)** — `/opt/boost-built`
-3. **Setup: Build and install EWTS (UEB)** — `/opt/ewts`
-
-The configure task checks all three up front and names the missing one rather than failing inside
-CMake. It uses `/opt/boost-built` as `BOOST_ROOT` throughout: UEB needs that compiled Boost, and it
-serves the rest of the build too. Then build — **Build ngen (CMake)** keeps this configuration, or
-from a terminal, to get the two extra model libraries in one go:
+For one build with every BMI flavour ngen supports, run the **Setup: Python venv (numpy<2)** task
+once (`.venv-linux` + `extern/pybind11`), then the **CMake: Configure (Everything)** task. It
+checks for the venv up front and names the missing task rather than failing inside CMake. Then
+build — **Build ngen (CMake)** keeps this configuration, or from a terminal, to get the Noah
+library in the same go:
 
 ```bash
-cmake --build cmake_build --target ngen bmiuebcxx surfacebmi -j $(nproc)
+cmake --build cmake_build --target ngen surfacebmi -j $(nproc)
 ```
 
 `./cmake_build/ngen --info` should then report `BMI_FORTRAN: ON`, `BMI_C: ON`, `PYTHON: ON`,
-`ROUTING: ON` and extern models `SLOTH`, `TOPMODEL`, `CFE`, `PET`, `NOAH_OWP_MODULAR`, `UEB` all ON.
+`ROUTING: ON` and extern models `SLOTH`, `TOPMODEL`, `CFE`, `PET`, `NOAH_OWP_MODULAR` all ON. UEB is
+not among them: build it as an add-on (above).
 
 Two things this does **not** include:
 
@@ -639,16 +576,16 @@ Could NOT find Boost: Found unsuitable version "0.0.0", but required is at least
 ```
 
 **Cause**: A *partial* Boost installation. `b2 install` copies headers roughly alphabetically, so
-an interrupted or failed **Setup: Build Boost with serialization (UEB)** task leaves early-alphabet
-headers (`config.hpp`) in place but never writes `version.hpp`. FindBoost locates the include
-directory, then can't determine a version from it. Two ways it reaches a configure that isn't even
-UEB-related: the UEB configure task points `BOOST_ROOT` there by design, and all configure tasks
-share one `cmake_build`, so a cached `Boost_INCLUDE_DIR` from a previous UEB configure can be
-picked up by a later one.
+an interrupted or failed **Setup: Build Boost with serialization (UEB add-on)** task leaves
+early-alphabet headers (`config.hpp`) in place but never writes `version.hpp`. FindBoost locates the
+include directory, then can't determine a version from it. ngen's configure tasks use the header-only
+`$BOOST_ROOT`, so they reach this only through a cached `Boost_INCLUDE_DIR` from an older
+configure that pointed at `/opt/boost-built` (all configure tasks share one `cmake_build`); the UEB
+add-on build reaches it directly.
 
 **Solution**: Run **Clean ngen** to drop the stale cache, then re-run your configure task. If you
-do want UEB, re-run the Boost setup task and let it finish — it now verifies `version.hpp` landed
-and fails loudly if it didn't. The configure tasks also check this up front, so you get a message
+want UEB, re-run the Boost setup task and let it finish — it now verifies `version.hpp` landed
+and fails loudly if it didn't. `install-ueb` also checks this up front, so you get a message
 naming the task to run instead of the CMake error above.
 
 ### 4. CMake configure fails: `Could NOT find Python (missing: Python_NumPy_INCLUDE_DIRS NumPy)`
@@ -664,8 +601,8 @@ task activates that venv itself, and refuses to run with a message pointing at t
 it's missing. Activate it yourself (`source .venv-linux/bin/activate`) before *running* an ngen
 built with embedded Python, since CMake binds to the interpreter present at configure time.
 
-Only the Python task needs this. The **BMI-C + Fortran/Noah** and **BMI-C + UEB** tasks have
-`NGEN_WITH_PYTHON=OFF` — neither model needs Python — so they run with no venv at all.
+Only the Python tasks need this. The **BMI-C + Fortran/Noah** task has `NGEN_WITH_PYTHON=OFF`, so
+it runs with no venv at all.
 
 ### 5. Breakpoints aren't hit / gdb can't attach
 
@@ -749,7 +686,7 @@ make -C commands build JOBS=4
 
 If it is still killed, use `JOBS=2`. A rule of thumb is one job per 1.5–2 GB of memory the
 container has. `JOBS` works with every target that compiles (`build`,
-`build-tests`, `build-test`, `build-*-lib`, `setup-ewts`). To use more jobs, raise the memory in
+`build-tests`, `build-test`, `build-*-lib`, `setup-ewts`, and the UEB add-on build). To use more jobs, raise the memory in
 Docker Desktop (Settings → Resources → Memory), or stop other containers while building.
 `docker info --format '{{.NCPU}} CPUs, {{.MemTotal}} bytes'` shows what the container gets.
 

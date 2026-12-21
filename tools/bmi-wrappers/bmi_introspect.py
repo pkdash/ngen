@@ -387,6 +387,18 @@ def print_findings(findings, verbose):
 # CLI
 # --------------------------------------------------------------------------
 
+def registry_path(value):
+    """A registry path: ``${VAR:-default}``, ``$VAR`` and ``~`` are expanded, and a
+    relative result is taken from the repo root. Add-on models such as UEB are
+    built outside the checkout (``~/.local/ueb``), so their ``lib_file`` is not
+    repo-relative."""
+    def default(match):
+        return os.environ.get(match.group(1)) or match.group(2)
+    value = re.sub(r"\$\{(\w+):-([^}]*)\}", default, value)
+    path = Path(os.path.expanduser(os.path.expandvars(value)))
+    return path if path.is_absolute() else REPO_ROOT / path
+
+
 def cmd_list(registry):
     # Importing a wrapper can make its C library print on stdout.
     print(f"{'model':<10} {'distribution':<16} {'installed':<10} {'lib built':<10} description")
@@ -397,7 +409,7 @@ def cmd_list(registry):
             installed = "yes"
         except Exception:                              # noqa: BLE001
             installed = "no"
-        lib = REPO_ROOT / entry["lib_file"]
+        lib = registry_path(entry["lib_file"])
         print(f"{key:<10} {entry['distribution']:<16} {installed:<10} "
               f"{('yes' if lib.is_file() else 'no'):<10} {entry.get('description', '')}")
     return 0

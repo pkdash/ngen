@@ -64,10 +64,10 @@ Rebuild only in these cases:
   system libraries (NetCDF, gfortran, ...) may differ from the ones the binaries were linked
   against. If ngen or a wrapper then fails to load a `.so`, run `make -C commands rebuild` and
   reinstall the wrappers with `FORCE=1`.
-- **`/opt` was wiped.** The compiled Boost (`/opt/boost-built`) and EWTS (`/opt/ewts`) live in
-  the container, not the repo, so a container rebuild removes them. Only UEB and
-  `configure-all` need them; restore them with `setup-boost` and `setup-ewts`. CFE, Noah-OWP and
-  PET do not use them.
+- **`/opt` or the home folder was wiped.** The compiled Boost (`/opt/boost-built`) and the UEB
+  add-on (`~/.local/ueb`, with its own EWTS) live in the container, not the repo, so a container
+  rebuild removes them. Only UEB needs them; restore them with `setup-boost` and then
+  `install-ueb`. ngen itself and CFE, Noah-OWP and PET do not use them.
 
 ## Preparing input data
 
@@ -135,7 +135,12 @@ there. Without `root=`, they are resolved from the current directory.
 image: `library_file` is `/dmod/shared_libs/<lib>`, and Noah's `parameter_dir` is
 `/dmod/datasets/static/`. When such a path does not exist, `ngen_bmi` replaces it with the local
 build and issues a `LocalizationWarning`:
-- **Libraries:** the library of the same name in `extern/*/cmake_build/`.
+- **Libraries:** the library of the same name, searched in the folders listed in
+  `NGEN_BMI_LIBRARY_PATH` (colon-separated), then in `extern/*/cmake_build/`, then in
+  `~/.local/*/lib/`. The last is where add-on models built outside ngen install by default, such
+  as UEB (`~/.local/ueb/lib`); see
+  [doc/ADDING_A_MODEL_TO_AN_INSTALLED_NGEN.md](../../doc/ADDING_A_MODEL_TO_AN_INSTALLED_NGEN.md).
+  The `commands/Makefile` targets put `$(UEB_PREFIX)/lib` on that path.
 - **Data directories and files:** the path given by the registry's `local_config_dirs` or
   `local_config_files`. For Noah's `parameter_dir` that is
   `extern/noah-owp-modular/noah-owp-modular/parameters/`; for LASAM's `soil_params_file`, NGIAB's

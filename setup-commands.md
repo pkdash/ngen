@@ -1,7 +1,7 @@
 # ngen Setup Commands (Quick Reference)
 
 The ordered VS Code tasks and terminal commands for each supported build configuration. For the
-*why* behind any of it — what the image provides, why Python is OFF for Noah/UEB, troubleshooting —
+*why* behind any of it — what the image provides, why Python is OFF for Noah, troubleshooting —
 see [ngen-vscode-dev-setup.md](ngen-vscode-dev-setup.md).
 
 Everything below runs **inside the devcontainer**, from the repo root. Task names are run via
@@ -38,10 +38,10 @@ which directory you are in.
 | BMI-C + Python | **Setup: Python venv (numpy<2)** | **CMake: Configure (Full: BMI-C + Python)** | `configure-python` | `ngen` |
 | BMI-C + Fortran/Noah | — | **CMake: Configure (BMI-C + Fortran/Noah)** | `configure-fortran` | `ngen` |
 | BMI-C + Fortran/Noah + routing | **Setup: Python venv (numpy<2)**, then **Setup: Install t-route (routing)** | **CMake: Configure (BMI-C + Fortran/Noah + Python/routing)** | `configure-routing` | `ngen` |
-| BMI-C + UEB | **Setup: Build Boost with serialization (UEB)**, then **Setup: Build and install EWTS (UEB)** | **CMake: Configure (BMI-C + UEB)** | `configure-ueb` | `ngen bmiuebcxx` |
-| Everything | all three: Python venv → Boost → EWTS | **CMake: Configure (Everything)** | `configure-all` | `ngen bmiuebcxx surfacebmi` |
+| Everything | **Setup: Python venv (numpy<2)** | **CMake: Configure (Everything)** | `configure-all` | `ngen surfacebmi` |
+| UEB add-on (works with every configuration) | **Setup: Build Boost with serialization (UEB add-on)** | — (not part of ngen's build) | `install-ueb` | — |
 
-The setup tasks map to `setup-venv`, `install-troute`, `setup-boost` and `setup-ewts`; the build tasks to `build`,
+The setup tasks map to `setup-venv`, `install-troute` and `setup-boost`; the build tasks to `build`,
 `build-tests` and `build-test TARGET=<name>`; and Clean/Rebuild to `clean` and `rebuild`.
 
 ---
@@ -133,44 +133,22 @@ Verify: `./cmake_build/ngen --info | grep ROUTING` shows `NGEN_WITH_ROUTING: ON`
 through `VIRTUAL_ENV`, with the venv's `bin/` first on `PATH`. Without them, it aborts at
 startup with `No module named 'numpy'`. `ngen_bmi` sets both when it is started from a venv.
 
-### BMI-C + UEB
-
-1. Task: **Setup: Build Boost with serialization (UEB)** — once only; produces `/opt/boost-built`
-2. Task: **Setup: Build and install EWTS (UEB)** — once only; produces `/opt/ewts`
-3. Task: **CMake: Configure (BMI-C + UEB)**
-4. Task: **Build ngen (CMake)**
-
-From a terminal instead:
-
-```bash
-make -C commands setup-boost       # once only
-make -C commands setup-ewts        # once only
-make -C commands configure-ueb
-make -C commands build TARGETS="ngen bmiuebcxx"
-```
-
-Verify: the Default example-data run above.
-
 ### Everything
 
-Run the three setup tasks once, in this order:
-
-1. Task: **Setup: Python venv (numpy<2)**
-2. Task: **Setup: Build Boost with serialization (UEB)**
-3. Task: **Setup: Build and install EWTS (UEB)**
-4. Task: **CMake: Configure (Everything)** — checks all three up front and names any missing one
-5. Task: **Build ngen (CMake)**, or from a terminal to get the extra model libraries in one go:
+1. Task: **Setup: Python venv (numpy<2)** — once only
+2. Task: **CMake: Configure (Everything)** — checks the venv up front
+3. Task: **Build ngen (CMake)**, or from a terminal to get the Noah library in the same go:
 
    ```bash
-   make -C commands build TARGETS="ngen bmiuebcxx surfacebmi"
+   make -C commands build TARGETS="ngen surfacebmi"
    ```
 
 The whole sequence from a terminal:
 
 ```bash
-make -C commands setup-venv setup-boost setup-ewts
+make -C commands setup-venv
 make -C commands configure-all
-make -C commands build TARGETS="ngen bmiuebcxx surfacebmi"
+make -C commands build TARGETS="ngen surfacebmi"
 ```
 
 Verify:
@@ -182,7 +160,35 @@ Verify:
 NOTE: Activate enviornment `source .venv-linux/bin/activate` first.
 
 Should report `BMI_FORTRAN: ON`, `BMI_C: ON`, `PYTHON: ON`, `ROUTING: ON`, and extern models
-`SLOTH`, `TOPMODEL`, `CFE`, `PET`, `NOAH_OWP_MODULAR`, `UEB` all ON.
+`SLOTH`, `TOPMODEL`, `CFE`, `PET`, `NOAH_OWP_MODULAR` all ON.
+
+### UEB add-on
+
+UEB (the Utah Energy Balance snow model, `bmi_c++`) is not built by ngen's CMake. It is an
+add-on: ngen loads its library at run time from the realization's `library_file`. `bmi_c++`
+support is always compiled into ngen, so it works with every configuration above. `install-ueb`
+builds it the way a user does next to an installed ngen, for example on a JupyterHub: it runs
+`extern/ueb-bmi/scripts/build_for_ngen.sh`, which builds EWTS and UEB into `~/.local/ueb` with an
+RPATH, so ngen needs no `LD_LIBRARY_PATH`.
+
+1. Task: **Setup: Build Boost with serialization (UEB add-on)** — once only; produces `/opt/boost-built`
+2. Task: **Setup: Build UEB add-on**
+
+From a terminal instead:
+
+```bash
+make -C commands setup-boost       # once only
+make -C commands install-ueb     # -> ~/.local/ueb/lib/libbmiuebcxx.so
+```
+
+`UEB_PREFIX=<dir>` installs elsewhere, and `UEB_DIR=<ueb_bmi clone>` (absolute, or relative to the repo root)
+builds from another clone.
+In a clone made before `extern/ueb-bmi` moved to UCHIC/ueb_bmi, run
+`git submodule sync -- extern/ueb-bmi && git submodule update --init -- extern/ueb-bmi` once:
+the pinned commit exists only in the new repository.
+Verify: the script ends with an `ldd` check that every library is found. For adding UEB, or any
+other model, to an ngen you did not build, see
+[doc/ADDING_A_MODEL_TO_AN_INSTALLED_NGEN.md](doc/ADDING_A_MODEL_TO_AN_INSTALLED_NGEN.md).
 
 ---
 
@@ -205,9 +211,11 @@ make -C commands install-bmi-wrappers # installs wrappers whose libraries exist
 
 The native-library targets are `build-cfe-lib`, `build-noah-lib`,
 `build-lasam-lib`, `build-pet-lib`, `build-sac-sma-lib`, `build-sft-lib`,
-`build-smp-lib`, `build-snow17-lib`, `build-topmodel-lib`, and `build-ueb-lib`.
+`build-smp-lib`, `build-snow17-lib`, `build-topmodel-lib`, and `build-ueb-lib`
+(an alias for the UEB add-on's `install-ueb`).
 `build-bmi-wrapper-libs` builds all ten; normally, build only the models you
-need. UEB additionally requires `setup-boost` and `setup-ewts`. Noah's target
+need. UEB additionally requires `setup-boost`; it installs to `~/.local/ueb` (see
+[UEB add-on](#ueb-add-on)). Noah's target
 reconfigures the shared `cmake_build` for the Fortran build, so it can change
 the active ngen configuration; run **Clean ngen** first if you need a clean
 reconfigure. The individual build target picker and wrapper model picker are

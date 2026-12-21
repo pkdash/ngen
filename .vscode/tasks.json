@@ -75,7 +75,7 @@
             "detail": "Opt-in configure: the BMI-C + Fortran/Noah build plus embedded Python, which turns on t-route routing (NGEN_WITH_ROUTING). It is a superset of configure-fortran, so the CFE, Noah, PET and SLoTH realizations still run. It activates .venv-linux itself; run the Setup: Python venv (numpy<2) and Setup: Install t-route (routing) tasks first. Build the ngen target (TARGETS=ngen)."
         },
         {
-            "label": "Setup: Build Boost with serialization (UEB)",
+            "label": "Setup: Build Boost with serialization (UEB add-on)",
             "type": "process",
             "command": "make",
             "args": ["-C", "commands", "setup-boost"],
@@ -83,10 +83,10 @@
                 "cwd": "${workspaceFolder}"
             },
             "problemMatcher": [],
-            "detail": "One-time setup for UEB: builds and installs a compiled Boost (with the serialization component) to /opt/boost-built. The default image only has Boost headers at $BOOST_ROOT. Slow — let it finish; it verifies version.hpp landed, because an interrupted b2 install leaves early-alphabet headers behind and every later configure then fails with Found unsuitable version 0.0.0. Run this once before using the UEB configure task."
+            "detail": "One-time setup for the UEB add-on (install-ueb): builds and installs a compiled Boost (with the serialization component) to /opt/boost-built. The default image only has Boost headers at $BOOST_ROOT. Slow — let it finish; it verifies version.hpp landed, because an interrupted b2 install leaves early-alphabet headers behind and every later configure then fails with Found unsuitable version 0.0.0. Run this once before the UEB add-on build task. ngen itself needs only the headers."
         },
         {
-            "label": "Setup: Build and install EWTS (UEB)",
+            "label": "Setup: Build and install EWTS (optional)",
             "type": "process",
             "command": "make",
             "args": ["-C", "commands", "setup-ewts"],
@@ -94,18 +94,18 @@
                 "cwd": "${workspaceFolder}"
             },
             "problemMatcher": [],
-            "detail": "One-time setup for UEB: installs the MPI dev libs (gfortran is already in the image), then builds and installs EWTS (UEB's hard find_package(ewts) dependency) to /opt/ewts. Configures from extern/ewts (the root CMakeLists.txt with the real project()/VERSION), not extern/ewts/runtime as upstream's INSTALL.md says — the runtime-only configure has no project() and fails at write_basic_package_version_file. Also passes Boost's headers via CMAKE_CXX_FLAGS since EWTS's ngen bridge includes boost/property_tree but never calls find_package(Boost) itself. Run this once before using the UEB configure task, after the Boost setup task."
+            "detail": "Optional: installs the MPI dev libs, then builds and installs EWTS to /opt/ewts. Neither ngen nor UEB needs it any more: the UEB add-on build (install-ueb) builds its own EWTS into the UEB prefix. Configures from extern/ewts (the root CMakeLists.txt with the real project()/VERSION), not extern/ewts/runtime as upstream's INSTALL.md says, and passes Boost's headers via CMAKE_CXX_FLAGS since EWTS's ngen bridge includes boost/property_tree without find_package(Boost)."
         },
         {
-            "label": "CMake: Configure (BMI-C + UEB)",
+            "label": "Setup: Build UEB add-on",
             "type": "process",
             "command": "make",
-            "args": ["-C", "commands", "configure-ueb"],
+            "args": ["-C", "commands", "install-ueb"],
             "options": {
                 "cwd": "${workspaceFolder}"
             },
             "problemMatcher": [],
-            "detail": "Opt-in configure: BMI-C plus UEB (bmi_c++ snow model). Python is OFF because UEB needs nothing from it. Requires a compiled Boost (with serialization) installed to /opt/boost-built and EWTS installed to /opt/ewts first — both are checked up front, with a message naming the setup task to run. Also forces CMP0057=NEW and pre-supplies NETCDF_C_LIB_DIR/NETCDF_C_INCLUDE_DIR, working around two bugs in extern/ueb-bmi's own CMakeLists.txt that otherwise break NetCDF detection when NGEN_WITH_NETCDF is on."
+            "detail": "UEB (bmi_c++ snow model) is an ngen add-on, not part of ngen's build: this runs extern/ueb-bmi/scripts/build_for_ngen.sh, the same no-root script a user runs next to an installed ngen, and builds EWTS plus UEB into ~/.local/ueb (UEB_PREFIX). The library gets an RPATH, so ngen loads it with no LD_LIBRARY_PATH, and any ngen configure works with it. Requires the Boost setup task first (compiled Boost at /opt/boost-built)."
         },
         {
             "label": "CMake: Configure (Everything)",
@@ -116,7 +116,7 @@
                 "cwd": "${workspaceFolder}"
             },
             "problemMatcher": [],
-            "detail": "Opt-in configure: every model component this image supports at once — BMI-C (SLoTH/TOPMODEL/CFE/PET/LGAR), BMI-Fortran (Noah-OWP-Modular), UEB (bmi_c++) and embedded Python (which turns routing on). Uses /opt/boost-built as BOOST_ROOT since UEB needs the compiled Boost, and that install serves the rest too. Requires all three setup tasks first (Python venv, Boost, EWTS) — each is checked up front. Not included: MPI (no runtime in the image) and SMP/SoilFreezeThaw (independent NGEN_WITH_EXTERN_SMP/SFT options, untested here). Build with: make -C commands build TARGETS=\"ngen bmiuebcxx surfacebmi\""
+            "detail": "Opt-in configure: every BMI flavour ngen supports at once — BMI-C (SLoTH/TOPMODEL/CFE/PET/LGAR, and bmi_c++ add-ons such as UEB), BMI-Fortran (Noah-OWP-Modular) and embedded Python (which turns routing on). Requires the Python venv setup task first. UEB is not configured here: build it with the UEB add-on task. Not included: MPI (opt-in with MPI=ON) and SMP/SoilFreezeThaw (independent NGEN_WITH_EXTERN_SMP/SFT options, untested here). Build with: make -C commands build TARGETS=\"ngen surfacebmi\""
         },
         {
             "label": "Build ngen (CMake)",
@@ -131,7 +131,7 @@
                 "isDefault": true
             },
             "problemMatcher": ["$gcc"],
-            "detail": "Builds the ngen driver executable and the test_bmi_cpp shared library the example realization config in data/ loads. The Makefile runs the DEFAULT configure only when cmake_build/CMakeCache.txt is absent, so an opt-in configure (Fortran/Noah, Python, UEB, Everything) is never silently reverted; it prints the active options before building. For the extra model libraries of an opt-in configure, pass the targets: make -C commands build TARGETS=\"ngen bmiuebcxx\""
+            "detail": "Builds the ngen driver executable and the test_bmi_cpp shared library the example realization config in data/ loads. The Makefile runs the DEFAULT configure only when cmake_build/CMakeCache.txt is absent, so an opt-in configure (Fortran/Noah, Python, routing, Everything) is never silently reverted; it prints the active options before building. For the extra model libraries of an opt-in configure, pass the targets: make -C commands build TARGETS=\"ngen surfacebmi\" (UEB is an add-on: use the Setup: Build UEB add-on task)"
         },
         {
             "label": "Build test_unit (CMake)",
@@ -221,7 +221,7 @@
                 "cwd": "${workspaceFolder}"
             },
             "problemMatcher": ["$gcc"],
-            "detail": "Builds the selected model's shared BMI library, needed before installing its Python introspection wrapper. Noah reconfigures the main CMake build; UEB requires the Boost and EWTS setup tasks first. Build one model at a time rather than enabling optional native models in the main ngen build."
+            "detail": "Builds the selected model's shared BMI library, needed before installing its Python introspection wrapper. Noah reconfigures the main CMake build; UEB requires the Boost setup task first (the add-on build builds its own EWTS). Build one model at a time rather than enabling optional native models in the main ngen build."
         },
         {
             "label": "BMI: Show model input/output requirements",
