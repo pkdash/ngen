@@ -137,3 +137,24 @@ def test_nexus_ids_path_with_uri_characters(tmp_path):
     assert nexus_ids(gpkg, ["cat-1"]) == ["nex-1"]
     from ngen_bmi.hydrofabric import Hydrofabric
     assert Hydrofabric(gpkg, gpkg).catchment_ids() == ["cat-1", "cat-2", "cat-3"]
+
+
+def test_nexus_list_without_catchment_list_rejected(tmp_path):
+    """A nexus-only subset is not defined (ngen would get every catchment), so it is refused."""
+    gpkg = make_gpkg(tmp_path / "run" / "hf.gpkg")
+    folder = write_run(tmp_path / "run", nexus=["nex-1"])
+    with pytest.raises(PluginError, match="nexus.*catchments"):
+        RunSpec.load(folder)
+    folder = write_run(tmp_path / "run2", catchments="all", nexus=["nex-1"])
+    with pytest.raises(PluginError, match="nexus.*catchments"):
+        RunSpec.load(folder)
+    real = tmp_path / "run" / "real.json"
+    real.write_text("{}")
+    with pytest.raises(ValueError, match="nexus.*catchments"):
+        RunSpec.from_files(realization=real, gpkg=gpkg, nexus=["nex-1"])
+    with pytest.raises(ValueError, match="nexus.*catchments"):
+        RunSpec(tmp_path, real, gpkg, gpkg, catchments=None, nexus=["nex-1"])
+    # still fine: a catchment list with its nexuses, or "all" for both
+    assert RunSpec.load(write_run(tmp_path / "run3", catchments=["cat-1"],
+                                  nexus=["nex-1"])).nexus == ["nex-1"]
+    assert RunSpec.load(write_run(tmp_path / "run4", nexus="all")).nexus is None

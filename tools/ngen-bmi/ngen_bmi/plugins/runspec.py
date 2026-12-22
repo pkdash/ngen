@@ -40,6 +40,7 @@ class RunSpec:
 
     All paths are absolute. ``catchments``/``nexus`` of None mean all of them;
     when only ``catchments`` is a list, ``nexus`` is the nexuses they drain to.
+    A ``nexus`` list without a ``catchments`` list is refused (``ValueError``).
     """
 
     folder: Path
@@ -50,6 +51,11 @@ class RunSpec:
     nexus: Optional[List[str]] = None
 
     def __post_init__(self):
+        if self.catchments is None and self.nexus is not None:
+            # ngen would get every catchment and only these nexuses, which no run defines.
+            raise ValueError("a nexus list needs a catchments list: give the catchments (their "
+                             "nexuses are then read from the hydrofabric), or use \"all\" for "
+                             "both")
         if self.catchments is not None and self.nexus is None:
             self.nexus = nexus_ids(self.catchment_data, self.catchments)
 

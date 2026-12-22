@@ -58,7 +58,37 @@ def _parameter_file(init_config: Path, file: PluginFile, folder: Path) -> Union[
     return _resolve(name, folder)
 
 
-def _run_problems(file: PluginFile, run: RunSpec) -> List[str]:
+def _codec_problems(plugin: Plugin, init_config: Path, folder: Path) -> List[str]:
+    """Open ``init_config`` the way ``Project`` does; every catalog ``config_key`` must be there.
+
+    Keys with a ``config_default`` may be missing (the model has a default).
+    """
+    from bmi_setup import Catalog, PointerConfig, open_config
+
+    from ..project import config_has
+    from ..registry import plugin_codec
+    codec, options, pointer = plugin_codec(plugin)
+    if codec is None:
+        return []
+    try:
+        if pointer is not None:
+            cfg = PointerConfig.read(init_config, codec, folder, line=pointer.line,
+                                     key=pointer.key, **options)
+            where = cfg.inner_path
+        else:
+            cfg = open_config(codec, init_config, folder, **options)
+            where = init_config
+        catalog = Catalog.read(plugin.catalog_path())
+    except Exception as e:                                # noqa: BLE001
+        return [f"{init_config}: cannot read the parameters ({type(e).__name__}: {e})"]
+    missing = [p.config_key for p in catalog
+               if p.config_key and p.config_default is None and not config_has(cfg, p.config_key)]
+    if missing:
+        return [f"{where} has no {', '.join(missing)} (config keys in {plugin.catalog_path()})"]
+    return []
+
+
+def _run_problems(file: PluginFile, run: RunSpec, plugin: Optional[Plugin] = None) -> List[str]:
     try:
         realization = json.loads(run.realization.read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:
@@ -73,6 +103,7 @@ def _run_problems(file: PluginFile, run: RunSpec) -> List[str]:
     libraries: Dict[str, Path] = {}
     missing_init: List[str] = []
     param_problems: List[str] = []
+    codec_problems: Optional[List[str]] = None       # from the first readable parameter file
     matched = 0
     for cat in catchments:
         block = per_catchment.get(cat) or {}
@@ -100,6 +131,8 @@ def _run_problems(file: PluginFile, run: RunSpec) -> List[str]:
                 elif not found.is_file():
                     param_problems.append(f"parameter file not found: {found} "
                                           f"(from {init_path})")
+                elif plugin is not None and codec_problems is None:
+                    codec_problems = _codec_problems(plugin, init_path, run.folder)
     problems = []
     if matched == 0:
         problems.append(f"realization {run.realization} has no module for this plugin "
@@ -114,14 +147,20 @@ def _run_problems(file: PluginFile, run: RunSpec) -> List[str]:
                         f"taken from the run folder {run.folder}): {_some(missing_init)}")
     if param_problems:
         problems.append(f"{len(param_problems)} parameter file problem(s): {_some(param_problems)}")
+    problems.extend(codec_problems or [])
     return problems
 
 
-def check(plugin_or_path: Union[Plugin, PathLike], run: Optional[RunSpec] = None) -> List[str]:
+def check(plugin_or_path: Union[Plugin, PathLike], run: Optional[RunSpec] = None, *,
+          ngen: Optional[PathLike] = None) -> List[str]:
     """Problems with a plugin, and with ``run`` when given; empty when there are none.
 
     ``plugin_or_path`` is an installed :class:`Plugin`, the name of one, or a
     plugin file or model repo that is not installed. Nothing is built or run.
+    For an installed plugin, the run checks also open the first catchment's
+    parameter file with the plugin's config format and check that every
+    catalog ``config_key`` is in it. ``ngen`` is the binary to check the BMI
+    type against (default: as :func:`ngen_bmi.runner.find_ngen` finds it).
     """
     problems: List[str] = []
     if isinstance(plugin_or_path, Plugin):
@@ -160,12 +199,12 @@ def check(plugin_or_path: Union[Plugin, PathLike], run: Optional[RunSpec] = None
             problems.append(str(e))
     if file.name in builtin_names():
         problems.append(f"plugin name {file.name!r} is a built-in ngen_bmi model")
-    problem = bmi_type_problem(file.bmi.type)
+    problem = bmi_type_problem(file.bmi.type, ngen)
     if problem:
         problems.append(problem)
     if library is not None and not library.is_file():
         problems.append(f"library not found: {library}"
                         + ("" if plugin is not None else " (not built or installed yet?)"))
     if run is not None:
-        problems.extend(_run_problems(file, run))
+        problems.extend(_run_problems(file, run, plugin))
     return problems

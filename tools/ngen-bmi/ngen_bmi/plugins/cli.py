@@ -89,8 +89,10 @@ def _run(args) -> int:
         run = RunSpec.load(args.folder or ".")
     run_dir = Path(args.run_dir) if args.run_dir else \
         run.folder / "runs" / datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-    raise NotImplementedError("ngen-bmi plugin run needs Project.from_run; "
-                              f"would run {run.folder} into {run_dir}")
+    from ..project import Project
+    result = Project.from_run(run).run(run_dir, ngen=args.ngen)
+    print(f"Ran ngen in {run.folder}; outputs in {result.run_dir}")
+    return 0
 
 
 def _schema(args) -> int:
@@ -165,8 +167,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     args.extra = extra
     try:
         return args.func(args)
-    except (PluginError, OSError, ValueError) as e:
-        print(f"ERROR: {e}", file=sys.stderr)
+    except (PluginError, OSError, ValueError, KeyError, RuntimeError) as e:
+        # RuntimeError: ngen or validation failed (NgenRunError, ValidationError).
+        message = e.args[0] if isinstance(e, KeyError) and e.args else e
+        print(f"ERROR: {message}", file=sys.stderr)
         return 1
 
 

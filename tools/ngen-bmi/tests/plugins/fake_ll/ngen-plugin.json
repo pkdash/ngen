@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "name": "fake_ll",
+  "description": "A config-only stand-in modelled on UEB: control.dat names param.dat on line 2",
+  "bmi": {
+    "type": "bmi_c++",
+    "model_type_name": "FAKELL",
+    "library": "${prefix}/lib/libfake.so"
+  },
+  "build": {
+    "command": ["${python}", "build.py"],
+    "prefix": "~/.local/fake_ll",
+    "env": { "FAKE_PREFIX": "${prefix}" }
+  },
+  "parameters": {
+    "catalog": "parameters.json",
+    "config_format": { "name": "labeled_lines", "header_lines": 1 },
+    "config_file": { "line": 2 }
+  }
+}

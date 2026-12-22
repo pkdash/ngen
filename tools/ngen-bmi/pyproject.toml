@@ -10,7 +10,7 @@ requires-python = ">=3.9"
 # bmi-setup comes from pkdash/BMI (bmi_setup/); it is not on PyPI.
 # pydantic: the plugin schemas use the pydantic.v1 API (1.10.17+ and 2.x), because t-route
 # pins pydantic 1.10 in the same environment.
-dependencies = ["bmi-setup>=0.4", "numpy<2", "pandas", "pydantic>=1.10.17", "pyyaml"]
+dependencies = ["bmi-setup>=0.5", "numpy<2", "pandas", "pydantic>=1.10.17", "pyyaml"]
 
 [project.scripts]
 ngen-bmi = "ngen_bmi.plugins.cli:main"

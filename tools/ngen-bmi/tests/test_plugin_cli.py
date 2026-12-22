@@ -72,8 +72,26 @@ def test_cli_needs_subcommand(capsys):
         main([])
 
 
-@pytest.mark.xfail(strict=True, reason="plugin run needs Project.from_run (Phase 4, Task 6)")
 def test_cli_run(installed_fake, prepared_fake, fake_ngen, tmp_path):
     out = tmp_path / "exp1"
     assert main(["plugin", "run", str(prepared_fake.folder), "--run-dir", str(out)]) == 0
     assert (out / "cat-1.csv").is_file()
+
+
+def test_cli_run_uses_ngen_option(prepared_fake, fake_ngen, tmp_path, monkeypatch):
+    import warnings
+    from ngen_bmi.plugins import PluginWarning
+    monkeypatch.setenv("NGEN_BIN", str(tmp_path / "no-such-ngen"))
+    out = tmp_path / "exp1"
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", PluginWarning)    # the checks use --ngen too
+        assert main(["plugin", "run", str(prepared_fake.folder), "--run-dir", str(out),
+                     "--ngen", str(fake_ngen)]) == 0
+    assert (out / "ngen.log").read_text().startswith(f"$ {fake_ngen} ")
+
+
+def test_cli_run_failure_is_an_error_line(prepared_fake, fake_ngen, tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("FAKE_NGEN_EXIT", "3")
+    assert main(["plugin", "run", str(prepared_fake.folder), "--run-dir",
+                 str(tmp_path / "exp1")]) == 1
+    assert "ERROR: ngen exited with status 3" in capsys.readouterr().err

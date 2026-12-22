@@ -1,0 +1,12 @@
+{
+  "model": "fake_ll",
+  "codec": "LabeledLinesConfig",
+  "parameters": {
+    "rho": { "dtype": "float64", "units": "kg m-3", "config_key": "rho", "set_value": "untested",
+             "note": "snow density" },
+    "lambda": { "dtype": "float64", "config_key": "lambda", "set_value": "untested" },
+    "as": { "length": 1, "config_key": "as", "set_value": "none" },
+    "swe": { "dtype": "float64", "units": "m", "set_value": "equivalent",
+             "note": "BMI only: no config key" }
+  }
+}

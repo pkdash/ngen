@@ -234,6 +234,12 @@ os.environ.setdefault("PYTHONDONTWRITEBYTECODE", "1")
 
 FAKE_PLUGIN_DIR = Path(__file__).parent / "plugins" / "fake"
 
+
+@pytest.fixture(autouse=True)
+def _no_user_plugins(tmp_path, monkeypatch):
+    """Keep the user's installed plugins out of every test (``plugins_home`` sets its own)."""
+    monkeypatch.setenv("NGEN_PLUGINS_DIR", str(tmp_path / "no-plugins"))
+
 # divide -> nexus it drains to
 HF_DIVIDES = [("cat-1", "nex-1"), ("cat-2", "nex-2"), ("cat-3", "nex-2")]
 
@@ -280,11 +286,76 @@ def installed_fake(plugins_home, fake_repo, fake_ngen, tmp_path):
 
 
 @pytest.fixture
-def prepared_fake(installed_fake, hf_gpkg, tmp_path):
-    """A run folder prepared by the fake plugin for cat-1 and cat-2."""
+def prepared_fake(installed_fake, hf_gpkg, tmp_path, monkeypatch):
+    """A run folder prepared by the fake plugin for cat-1 and cat-2.
+
+    The fake ngen reports NetCDF and SQLite support, which its realization and
+    GeoPackage need.
+    """
     from ngen_bmi import plugins
+    monkeypatch.setenv("FAKE_NGEN_INFO", "  NGEN_WITH_BMI_C: ON\n  NGEN_WITH_NETCDF: ON\n"
+                                         "  NGEN_WITH_SQLITE: ON")
+    from ngen_bmi import runner
+    runner.ngen_info.cache_clear()                  # install asked the fake ngen already
     forcing = tmp_path / "data" / "forcing.nc"
     forcing.write_text("")
     return plugins.prepare("fake", gpkg=hf_gpkg, forcing=forcing, start="2010-12-01 00:00:00",
                            end="2010-12-02 00:00:00", out=tmp_path / "run",
                            ids=["cat-1", "cat-2"])
+
+
+FAKE_LL_DIR = Path(__file__).parent / "plugins" / "fake_ll"
+
+
+@pytest.fixture
+def fake_ll_repo(tmp_path):
+    """A copy of the labeled-lines fake model repo (no wrapper: config-only)."""
+    import shutil
+    repo = tmp_path / "fake-ll-src"
+    shutil.copytree(FAKE_LL_DIR, repo)
+    return repo
+
+
+@pytest.fixture
+def installed_ll(plugins_home, fake_ll_repo, fake_ngen, tmp_path):
+    from ngen_bmi import plugins
+    return plugins.install(fake_ll_repo, prefix=tmp_path / "ll-prefix")
+
+
+def make_ll_run(folder: Path, library: Path, cats=("cat-1", "cat-2"), skip=()) -> "RunSpec":
+    """A hand-made run folder for fake_ll: per-catchment control.dat naming its param.dat.
+
+    Catchments in ``skip`` get no files, as in a folder with wrong paths.
+    """
+    from ngen_bmi.plugins import RunSpec
+    folder.mkdir(parents=True, exist_ok=True)
+    gpkg = make_gpkg(folder / "hf.gpkg")
+    for cat in cats:
+        if cat in skip:
+            continue
+        (folder / "ll" / cat).mkdir(parents=True)
+        control = (FAKE_LL_DIR / "control.dat").read_bytes().replace(b"{id}", cat.encode())
+        (folder / "ll" / cat / "control.dat").write_bytes(control)
+        (folder / "ll" / cat / "param.dat").write_bytes((FAKE_LL_DIR / "param.dat").read_bytes())
+    realization = {
+        "global": {"formulations": [{"name": "bmi_c++", "params": {
+            "model_type_name": "FAKELL", "library_file": str(library),
+            "init_config": "./ll/{{id}}/control.dat", "main_output_variable": "swe",
+            "uses_forcing_file": False}}],
+            "forcing": {"path": "forcing.nc", "provider": "NetCDF"}},
+        "time": {"start_time": "2010-12-01 00:00:00", "end_time": "2010-12-02 00:00:00",
+                 "output_interval": 3600},
+    }
+    (folder / "realization.json").write_text(json.dumps(realization, indent=2))
+    return RunSpec.from_files(realization=folder / "realization.json", gpkg=gpkg,
+                              ids=list(cats), root=folder)
+
+
+@pytest.fixture
+def ll_run(installed_ll, tmp_path, monkeypatch):
+    """A fake_ll run folder for cat-1 and cat-2; the fake ngen has NetCDF and SQLite."""
+    from ngen_bmi import runner
+    monkeypatch.setenv("FAKE_NGEN_INFO", "  NGEN_WITH_BMI_C: ON\n  NGEN_WITH_NETCDF: ON\n"
+                                         "  NGEN_WITH_SQLITE: ON")
+    runner.ngen_info.cache_clear()
+    return make_ll_run(tmp_path / "ll-run", installed_ll.library)

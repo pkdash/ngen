@@ -1,0 +1,9 @@
+Model Parameters
+rho: Snow density (kg/m3)
+337 
+lambda: Ratio of direct atm radiation
+0.857143
+as: Fraction of extraterrestrial radiation
+0.25   
+Zw: Nominal heights (2m)
+2 

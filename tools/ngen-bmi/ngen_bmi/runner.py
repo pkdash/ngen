@@ -218,8 +218,9 @@ def _mpi_env(nprocs: int) -> Dict[str, str]:
 def run_ngen(ngen: Path, hydrofabric, realization_path: Path, log_path: Path, cwd: Path,
              timeout: Optional[float] = None, *, nprocs: Optional[int] = None,
              partition: Optional[Path] = None, mpirun: Optional[PathLike] = None,
-             routing: bool = False) -> None:
-    """Run ngen on every catchment and nexus; output and errors go to ``log_path``.
+             routing: bool = False, catchments: Optional[Sequence[str]] = None,
+             nexus: Optional[Sequence[str]] = None) -> None:
+    """Run ngen on ``catchments`` and ``nexus`` (default: all); output and errors go to ``log_path``.
 
     With ``nprocs > 1`` ngen runs under ``mpirun -n nprocs`` with the partition
     config ``partition``; the output of every rank goes to the same log. With
@@ -230,8 +231,8 @@ def run_ngen(ngen: Path, hydrofabric, realization_path: Path, log_path: Path, cw
     ``PATH``. That would hide the venv's ``bin/``, and t-route's worker processes
     (joblib) would start the system python, without the venv's packages.
     """
-    cmd = [str(ngen), str(hydrofabric.catchments), "all", str(hydrofabric.nexus), "all",
-           str(realization_path)]
+    cmd = [str(ngen), str(hydrofabric.catchments), ",".join(catchments) if catchments else "all",
+           str(hydrofabric.nexus), ",".join(nexus) if nexus else "all", str(realization_path)]
     env = _python_env()
     if nprocs is not None and nprocs > 1:
         if partition is None:

@@ -97,13 +97,13 @@ def builtin_names() -> Set[str]:
         return set()
 
 
-def bmi_type_problem(bmi_type: str) -> Optional[str]:
-    """Why the installed ngen cannot load this BMI type, or None.
+def bmi_type_problem(bmi_type: str, ngen: Optional[PathLike] = None) -> Optional[str]:
+    """Why ngen (``ngen``, else the one :func:`runner.find_ngen` finds) cannot load this BMI type.
 
     No ngen, or a failing ``ngen --info``, is a :class:`PluginWarning`, not a problem.
     """
     try:
-        ngen = runner.find_ngen()
+        ngen = runner.find_ngen(ngen)
         info = runner.ngen_info(ngen)
     except Exception as e:  # no binary, not executable, --info failed or printed nothing
         warnings.warn(f"no usable ngen binary, so the BMI type {bmi_type} was not checked "

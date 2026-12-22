@@ -1,0 +1,2 @@
+# Compared byte for byte: CRLF line endings, no final newline (as UEB writes them).
+*.dat -text

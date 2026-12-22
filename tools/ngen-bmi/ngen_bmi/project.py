@@ -35,14 +35,14 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple, Union
 import numpy as np
 import pandas as pd
 
-from bmi_setup import Catalog, Parameter, get_spec, load_catalog, open_config, open_model
-from bmi_setup.config_files import TopmodelConfig
+from bmi_setup import Catalog, Parameter, PointerConfig, open_config, open_model
+from bmi_setup.config_files import format_number
 
-from .hydrofabric import Hydrofabric
+from .hydrofabric import Hydrofabric, nexus_ids
 from .localize import local_config_edits, localize_libraries
 from .realization import (ID_PATTERN, ModuleRef, absolutize, catchment_override, get_at,
                           iter_modules, resolve_id)
-from .registry import keys_for_model_type, load_registry
+from .registry import ModelSource, load_registry, model_sources
 from .routing import build_routing_config, write_routing_config
 from .runner import (RunResult, check_features, find_ngen, find_partition_generator,
                      generate_partitions, partition_count, required_features, run_ngen)
@@ -75,6 +75,13 @@ class ValidationWarning(UserWarning):
 
 class LocalizationWarning(UserWarning):
     """A path from another environment (e.g. NGIAB's /dmod) was mapped to a local one."""
+
+
+def config_has(cfg, key: str) -> bool:
+    """Whether codec ``cfg`` has ``key``; a plugin codec need not define ``__contains__``."""
+    if hasattr(type(cfg), "__contains__"):
+        return key in cfg
+    return key in cfg.keys()
 
 
 def choose_route(param: Parameter, route: Optional[str] = None) -> str:
@@ -151,26 +158,43 @@ class _Check:
 
 
 class Module:
-    """One BMI module of the realization, found through the registry."""
+    """One BMI module of the realization, found through its model source.
 
-    def __init__(self, project: "Project", key: str, ref: ModuleRef, entry: Dict):
+    The source (:class:`~ngen_bmi.registry.ModelSource`) is a built-in model of
+    ``wrappers.json`` or an installed plugin; it gives the catalog, the config
+    codec and the Python wrapper.
+
+    :attr:`mode` is ``"live"`` when the source has a Python wrapper that
+    imports: values are read from the initialized model and ``validate`` reads
+    each change back through it. Otherwise it is ``"config"`` (config only):
+    values come from the config file, only parameters with a ``config_key`` can
+    be set, and ``validate`` re-reads each written config copy.
+    """
+
+    def __init__(self, project: "Project", key: str, ref: ModuleRef, source: ModelSource):
         self.project = project
         self.key = key
         self.ref = ref
-        self.entry = entry
+        self.source = source
+        self.entry = source.entry
         self._local_edits: Optional[Dict[str, str]] = None
         self._first_config = None
-        self.bmi_setup_key = entry.get("bmi_setup_key")
-        if not self.bmi_setup_key:
-            raise KeyError(f"registry entry {key!r} has no bmi_setup_key, so ngen_bmi cannot "
-                           f"set its parameters")
-        self.spec = get_spec(self.bmi_setup_key)
-        if not self.spec.catalog:
-            raise KeyError(f"bmi_setup has no parameter catalog for {self.bmi_setup_key!r}")
-        self.catalog: Catalog = load_catalog(self.bmi_setup_key)
+        self.catalog: Catalog = source.catalog()
 
     def __repr__(self) -> str:
-        return f"<Module {self.key} ({self.ref.model_type_name}) at {self.ref.location}>"
+        return f"<Module {self.key} ({self.ref.model_type_name}, {self.mode}) at {self.ref.location}>"
+
+    @property
+    def mode(self) -> str:
+        """``"live"`` (a Python wrapper is available) or ``"config"`` (config files only)."""
+        return "live" if self.source.wrapper is not None else "config"
+
+    def _no_wrapper(self, what: str) -> NotSettable:
+        plugin = self.source.plugin
+        hint = (f"the plugin {plugin.name!r} has no Python wrapper that imports"
+                if plugin is not None else "it has no Python wrapper")
+        return NotSettable(f"{self.key}: {what} needs the model's Python wrapper, and {hint}; "
+                           f"only parameters with a config_key can be set")
 
     @property
     def params(self) -> Dict:
@@ -188,7 +212,18 @@ class Module:
         return Path(resolve_id(self.init_config, catchment))
 
     def read_config(self, path: PathLike):
-        return open_config(self.spec.codec, path, self.project.root)
+        src = self.source
+        if src.codec is None:
+            raise ValueError(f"{self.key}: no config format is known for this model")
+        if src.pointer is not None:
+            return PointerConfig.read(path, src.codec, self.project.root, line=src.pointer.line,
+                                      key=src.pointer.key, **src.format_options)
+        return open_config(src.codec, path, self.project.root, **src.format_options)
+
+    def open_model(self, config: PathLike):
+        """The model's Python wrapper, initialized with ``config`` (a context manager)."""
+        return open_model(self.source.wrapper, config, workdir=self.project.root,
+                          catalog=self.catalog)
 
     @property
     def local_edits(self) -> Dict[str, str]:
@@ -210,7 +245,7 @@ class Module:
                 if config is not None and config.is_file():
                     cfg = self.read_config(config)
                     self._local_edits = local_config_edits(
-                        self.entry, lambda key: cfg.get(key) if key in cfg else None,
+                        self.entry, lambda key: cfg.get(key) if config_has(cfg, key) else None,
                         self.project.root)
                     if self._local_edits:
                         warnings.warn(f"{self.key}: {config} names paths that do not exist; "
@@ -228,7 +263,7 @@ class Module:
                 self._first_config = self.read_config(config)
             except (ValueError, OSError):
                 return None
-        return key in self._first_config
+        return config_has(self._first_config, key)
 
     def default_route(self, param: Parameter) -> str:
         """:func:`choose_route`, falling back to ``model_params`` when the config lacks the key.
@@ -236,8 +271,16 @@ class Module:
         A config key that the first catchment's config leaves out can only be
         added when the catalog gives a ``config_default`` (the model reads the
         key with a default). Otherwise a BMI parameter goes through
-        ``model_params`` as before; a config-only one cannot be set.
+        ``model_params`` as before; a config-only one cannot be set. In config
+        mode only the config route exists.
         """
+        if self.mode == "config":
+            if not param.config_key:
+                raise self._no_wrapper(f"{param.name} (no config_key in the catalog)")
+            if param.config_default is None and self._config_has(param.config_key) is False:
+                raise NotSettable(f"{self.key}: {param.name}: the config has no "
+                                  f"{param.config_key!r} entry")
+            return INIT_CONFIG
         chosen = choose_route(param)
         if chosen != INIT_CONFIG or param.config_default is not None:
             return chosen
@@ -270,6 +313,8 @@ class Module:
         new = []
         for name, value in values.items():
             param = self.catalog[name]
+            if self.mode == "config" and route == MODEL_PARAMS:
+                raise self._no_wrapper(f"route='model_params' for {name}")
             chosen = self.default_route(param) if route is None else choose_route(param, route)
             new.append(Change(self.key, name, _normalize(param, value), cats, chosen, param))
         self.project._changes.extend(new)
@@ -284,18 +329,24 @@ class Module:
         catchment = catchment or self.project.catchment_ids()[0]
         config = self.config_for(catchment)
         rows = OrderedDict()
+        if self.mode == "config":                          # no wrapper: the catalog's rows
+            rows.update((p.name, p.as_dict()) for p in self.catalog)
+            return self._parameter_frame(rows, self.read_config(config))
         with tempfile.TemporaryDirectory(prefix="ngen_bmi_params_") as tmp:
             opened = config
             if self.local_edits:
                 opened = self.project._rewrite(self, config, Path(tmp) / config.name,
                                                self.local_edits)
-            with open_model(self.spec.key, opened, workdir=self.project.root) as m:
+            with self.open_model(opened) as m:
                 for name, row in m.parameters().items():
                     rows[name] = row
-        cfg = self.read_config(config)
+        return self._parameter_frame(rows, self.read_config(config))
+
+    def _parameter_frame(self, rows: Dict[str, Dict], cfg) -> pd.DataFrame:
+        """``rows`` with config values filled in where the model gave none, and routes."""
         for name, row in rows.items():
             param = self.catalog[name]
-            if "value" not in row and param.config_key and param.config_key in cfg:
+            if "value" not in row and param.config_key and config_has(cfg, param.config_key):
                 row["value"] = cfg.get(param.config_key).strip()
             value = row.get("value")
             if isinstance(value, np.ndarray) and value.size == 1:
@@ -313,7 +364,8 @@ class Project:
     """A realization to change and run. The input files are never written."""
 
     def __init__(self, realization: Dict, hydrofabric: Hydrofabric, root: PathLike,
-                 registry: Optional[Dict[str, Dict]] = None, source: Optional[Path] = None):
+                 registry: Optional[Dict[str, Dict]] = None, source: Optional[Path] = None,
+                 subset: Optional[Iterable[str]] = None):
         if "catchments" in realization and realization["catchments"]:
             raise NotImplementedError("realizations with a 'catchments' block are not supported "
                                       "yet; ngen_bmi writes catchment overrides itself")
@@ -329,33 +381,77 @@ class Project:
         self.source = source
         self._changes: List[Change] = []
         self._catchment_ids: Optional[List[str]] = None
+        if isinstance(subset, str):
+            subset = [subset]
+        self.subset: Optional[List[str]] = (list(dict.fromkeys(subset))
+                                            if subset is not None else None)
+        if self.subset is not None and not self.subset:
+            raise ValueError("subset is empty; pass None for every catchment")
+        # The nexuses ngen gets with the subset; None derives them from the hydrofabric.
+        self.nexus_subset: Optional[List[str]] = None
+        self._sources: Optional[Dict[str, ModelSource]] = None
 
     @classmethod
     def load(cls, realization: PathLike, hydrofabric: Optional[PathLike] = None, *,
              catchments: Optional[PathLike] = None, nexus: Optional[PathLike] = None,
-             root: Optional[PathLike] = None, registry: Optional[Dict[str, Dict]] = None
-             ) -> "Project":
+             root: Optional[PathLike] = None, registry: Optional[Dict[str, Dict]] = None,
+             subset: Optional[Iterable[str]] = None) -> "Project":
         """Load a realization file.
 
         ``root`` is the directory its relative paths are relative to, i.e. where
         ngen would be started (default: the current directory). ngen runs there,
         because model configs hold paths relative to it too.
+
+        ``subset`` limits the run to these catchments of the hydrofabric (and
+        the nexuses they drain to); ``catchments=`` is the catchment data file.
         """
         path = Path(realization).resolve()
         data = json.loads(path.read_text(encoding="utf-8"))
         return cls(data, Hydrofabric.from_args(hydrofabric, catchments, nexus),
-                   root if root is not None else Path.cwd(), registry, path)
+                   root if root is not None else Path.cwd(), registry, path, subset)
+
+    @classmethod
+    def from_run(cls, run, **kw) -> "Project":
+        """Load a run file (:class:`~ngen_bmi.plugins.RunSpec`, its folder or its path).
+
+        The same as :meth:`load` with the run's realization, hydrofabric and
+        folder (as ``root``), limited to the run's catchments and nexuses.
+        """
+        from .plugins.runspec import RunSpec
+        if not isinstance(run, RunSpec):
+            run = RunSpec.load(run)
+        project = cls.load(run.realization, catchments=run.catchment_data, nexus=run.nexus_data,
+                           root=run.folder, subset=run.catchments, **kw)
+        project.nexus_subset = list(run.nexus) if run.nexus is not None else None
+        return project
 
     def __repr__(self) -> str:
         return f"<Project {self.source or '(dict)'} changes={len(self._changes)}>"
 
     # ------------------------------------------------------------ modules
     def catchment_ids(self) -> List[str]:
+        """The catchments ngen runs: the subset when there is one, else the hydrofabric's."""
         if self._catchment_ids is None:
-            self._catchment_ids = self.hydrofabric.catchment_ids()
-            if not self._catchment_ids:
+            ids = self.hydrofabric.catchment_ids()
+            if not ids:
                 raise ValueError(f"no catchments in {self.hydrofabric.catchments}")
+            if self.subset is not None:
+                known = set(ids)
+                missing = [c for c in self.subset if c not in known]
+                if missing:
+                    raise ValueError(f"subset catchments not in {self.hydrofabric.catchments}: "
+                                     f"{', '.join(missing)}")
+                ids = list(self.subset)
+            self._catchment_ids = ids
         return list(self._catchment_ids)
+
+    def nexus_ids(self) -> Optional[List[str]]:
+        """The nexuses ngen gets with the subset; None (all of them) without a subset."""
+        if self.subset is None:
+            return None
+        if self.nexus_subset is None:
+            self.nexus_subset = nexus_ids(self.hydrofabric.catchments, self.catchment_ids())
+        return list(self.nexus_subset)
 
     def _check_catchments(self, catchments) -> Optional[Tuple[str, ...]]:
         if catchments is None:
@@ -366,21 +462,36 @@ class Project:
         known = set(self.catchment_ids())
         unknown = [c for c in cats if c not in known]
         if unknown:
-            raise KeyError(f"not in the hydrofabric: {', '.join(unknown)}")
+            where = "the run's catchments" if self.subset is not None else "the hydrofabric"
+            raise KeyError(f"not in {where}: {', '.join(unknown)}")
         if not cats:
             raise ValueError("catchments is empty")
         return cats
 
+    def model_sources(self) -> Dict[str, ModelSource]:
+        """Built-in models and installed plugins, read once per project."""
+        if self._sources is None:
+            self._sources = model_sources(self.registry)
+        return self._sources
+
     def _matches(self) -> List[Tuple[str, ModuleRef]]:
+        sources = self.model_sources()
         out = []
         for ref in iter_modules(self.realization["global"]):
-            for key in keys_for_model_type(ref.model_type_name, self.registry):
-                out.append((key, ref))
+            for key, source in sources.items():
+                if source.matches(ref.model_type_name):
+                    out.append((key, ref))
         return out
 
     def modules(self) -> Dict[str, str]:
         """Registry key -> model_type_name for every recognized module."""
         return {key: ref.model_type_name for key, ref in self._matches()}
+
+    def module_modes(self) -> Dict[str, str]:
+        """Registry key -> ``"live"`` or ``"config"`` for every recognized module."""
+        sources = self.model_sources()
+        return {key: "live" if sources[key].wrapper is not None else "config"
+                for key in self.modules()}
 
     def module(self, key: str) -> Module:
         found = [ref for k, ref in self._matches() if k == key]
@@ -389,7 +500,7 @@ class Project:
                            f"{self.modules() or 'none'}")
         if len(found) > 1:
             raise KeyError(f"{key!r} matches {len(found)} modules; ngen_bmi needs exactly one")
-        return Module(self, key, found[0], self.registry[key])
+        return Module(self, key, found[0], self.model_sources()[key])
 
     @property
     def changes(self) -> List[Change]:
@@ -411,7 +522,7 @@ class Project:
                 continue
             try:
                 module = self.module(key)
-            except KeyError:                  # ambiguous, or no bmi_setup catalog
+            except KeyError:                  # ambiguous, or no catalog
                 continue
             if module.local_edits:
                 modules.append(module)
@@ -480,9 +591,9 @@ class Project:
         counted = {p.config_key: p for p in module.catalog
                    if p.config_key and p.length == p.config_key}
         for key, value in edits.items():
-            if key in counted and key in cfg:
+            if key in counted and config_has(cfg, key):
                 value = self._fit(module, counted[key], value, [src])
-            if key in creatable and key not in cfg:
+            if key in creatable and not config_has(cfg, key):
                 cfg.set(key, value, create=True)
                 continue
             try:
@@ -492,11 +603,8 @@ class Project:
                                f"no config_default to add it with; for a BMI parameter, pass "
                                f"route='model_params'") from None
         dest.parent.mkdir(parents=True, exist_ok=True)
-        if isinstance(cfg, TopmodelConfig):
-            cfg.write(dest, dest.parent / Path(cfg.params_file).name, self.root)
-        else:
-            cfg.write(dest)
-        return dest
+        # TOPMODEL's params.dat and a pointed-to parameter file go next to dest.
+        return cfg.write_copy(dest, self.root)
 
     def _check_routing_overrides(self, drop_routing: bool,
                                  routing_overrides: Optional[Dict]) -> None:
@@ -557,8 +665,10 @@ class Project:
                 dest_dir = run_dir / "configs" / module.key
                 if ID_PATTERN in template:
                     name = Path(template).name
-                    new_template = str(dest_dir / (name if ID_PATTERN in name else
-                                                   f"{ID_PATTERN}/{name}"))
+                    # A pointed-to parameter file is written next to its init config,
+                    # so modules with a pointer get one folder per catchment.
+                    own_dir = ID_PATTERN in name and module.source.pointer is None
+                    new_template = str(dest_dir / (name if own_dir else f"{ID_PATTERN}/{name}"))
                     for cat in cats:
                         dest = Path(resolve_id(new_template, cat))
                         self._rewrite(module, Path(resolve_id(template, cat)), dest,
@@ -660,8 +770,11 @@ class Project:
                              f"initialize is known to differ from a config edit")
         for chk in checks:
             where = f"{chk.module.key} ({chk.catchment}, {chk.config})"
+            if chk.module.mode == "config":
+                self._check_config_copy(chk, where, problems)
+                continue
             try:
-                with open_model(chk.module.spec.key, chk.config, workdir=self.root) as m:
+                with chk.module.open_model(chk.config) as m:
                     for name, value in chk.model_params.items():
                         m.set(name, value)
                         self._compare(m, name, value, f"{where}: model_params {name}", problems)
@@ -678,6 +791,41 @@ class Project:
         return list(dict.fromkeys(notes))
 
     @staticmethod
+    def _check_config_copy(chk: _Check, where: str, problems: List[str]) -> None:
+        """Config mode: the written copy, read with the same codec, holds every new value."""
+        try:
+            cfg = chk.module.read_config(chk.config)
+            for c in chk.config_changes:
+                key = c.param.config_key
+                want = (",".join(format_number(v) for v in c.value) if isinstance(c.value, list)
+                        else format_number(c.value))
+                got = cfg.get(key).strip() if config_has(cfg, key) else None
+                if got != want:
+                    problems.append(f"{where}: config {key}: wrote {want}, the copy has {got}")
+        except Exception as err:                          # noqa: BLE001
+            problems.append(f"{where}: {type(err).__name__}: {err}")
+
+    def plugin_problems(self, ngen: Optional[PathLike] = None) -> List[str]:
+        """The run checks of :func:`ngen_bmi.plugins.check` for every plugin module."""
+        from .plugins import check
+        from .plugins.runspec import RunSpec
+        plugins = [self.model_sources()[key].plugin for key in dict.fromkeys(self.modules())]
+        plugins = [pl for pl in plugins if pl is not None]
+        if not plugins:
+            return []
+        problems: List[str] = []
+        with tempfile.TemporaryDirectory(prefix="ngen_bmi_check_") as tmp:
+            realization = Path(tmp) / "realization.json"
+            realization.write_text(json.dumps(self.realization), encoding="utf-8")
+            # Without a subset: None (every catchment), so no nexus lookup is needed.
+            subset = self.catchment_ids() if self.subset is not None else None
+            run = RunSpec(self.root, realization, self.hydrofabric.catchments,
+                          self.hydrofabric.nexus, subset, self.nexus_ids() if subset else None)
+            for plugin in plugins:
+                problems += [f"plugin {plugin.name}: {p}" for p in check(plugin, run, ngen=ngen)]
+        return problems
+
+    @staticmethod
     def _compare(m, name: str, value, what: str, problems: List[str]) -> None:
         got = m.get(name)
         want = np.broadcast_to(np.asarray(value, dtype=got.dtype), got.shape)
@@ -685,13 +833,20 @@ class Project:
             problems.append(f"{what}: wrote {value!r}, the model reads back {got.tolist()!r}")
 
     def validate(self) -> List[str]:
-        """Open each changed module's wrapper and check every change reads back.
+        """Check the run before ngen starts, and that every change reaches the model.
 
+        First the plugin run checks (:meth:`plugin_problems`: library,
+        init_config and parameter files of every plugin module). Then, for a
+        module in live mode, its wrapper is opened and each change read back;
+        in config mode each written config copy is re-read with the same codec.
         Opens one instance per distinct config: the first catchment's for changes
         to every catchment, plus each catchment with its own changes. Raises
         :class:`ValidationError`; returns (and warns) the notes for parameters
         whose effect is unproven.
         """
+        problems = self.plugin_problems()
+        if problems:
+            raise ValidationError(problems)
         with tempfile.TemporaryDirectory(prefix="ngen_bmi_validate_") as tmp:
             _, _, checks = self._build(Path(tmp), drop_routing=True)     # checks models only
             return self._validate_checks(checks)
@@ -732,10 +887,18 @@ class Project:
         """
         self._check_routing_overrides(drop_routing, routing_overrides)
         nprocs = self._resolve_nprocs(nprocs, partition)
+        if nprocs > 1 and self.subset is not None:
+            raise NotImplementedError("a parallel run of a catchment subset is not supported: "
+                                      "the partition config covers the whole hydrofabric")
         # Read it now: with overwrite=True the file may live in run_dir, which is removed below.
         partition_bytes = Path(partition).read_bytes() if partition is not None else None
         run_dir = Path(run_dir).resolve()
         binary = find_ngen(ngen)
+        if validate:
+            # Before anything is written: a hand-made folder with wrong paths fails here.
+            problems = self.plugin_problems(binary)
+            if problems:
+                raise ValidationError(problems)
         if not drop_routing and "routing" in self.realization:
             # Before an earlier run is removed: a bad t-route config must not cost it.
             build_routing_config(self._routing_source(), run_dir, self.root,
@@ -764,7 +927,9 @@ class Project:
                 generate_partitions(find_partition_generator(binary), self.hydrofabric, parts,
                                     nprocs, run_dir / "partition.log", timeout)
         run_ngen(binary, self.hydrofabric, path, run_dir / "ngen.log", self.root, timeout,
-                 nprocs=nprocs, partition=parts, mpirun=mpirun, routing="routing" in real)
+                 nprocs=nprocs, partition=parts, mpirun=mpirun, routing="routing" in real,
+                 catchments=self.catchment_ids() if self.subset is not None else None,
+                 nexus=self.nexus_ids())
         return RunResult(run_dir)
 
     def _resolve_nprocs(self, nprocs: Optional[int], partition: Optional[PathLike]) -> int:
