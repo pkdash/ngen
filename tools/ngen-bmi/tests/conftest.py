@@ -228,3 +228,63 @@ def module_params(block, model_type):
 
 
 os.environ.setdefault("PYTHONDONTWRITEBYTECODE", "1")
+
+
+# --- Plugins (ngen_bmi.plugins) ---------------------------------------------------------------
+
+FAKE_PLUGIN_DIR = Path(__file__).parent / "plugins" / "fake"
+
+# divide -> nexus it drains to
+HF_DIVIDES = [("cat-1", "nex-1"), ("cat-2", "nex-2"), ("cat-3", "nex-2")]
+
+
+def make_gpkg(path: Path, rows=HF_DIVIDES, id_column="divide_id") -> Path:
+    """A GeoPackage stand-in: an SQLite file with a ``divides`` table (id and toid)."""
+    import sqlite3
+    path.parent.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(str(path))
+    con.execute(f"CREATE TABLE divides ({id_column} TEXT, toid TEXT)")
+    con.executemany("INSERT INTO divides VALUES (?, ?)", rows)
+    con.commit()
+    con.close()
+    return path
+
+
+@pytest.fixture
+def plugins_home(tmp_path, monkeypatch):
+    """An empty plugins folder (NGEN_PLUGINS_DIR)."""
+    home = tmp_path / "plugins-home"
+    monkeypatch.setenv("NGEN_PLUGINS_DIR", str(home))
+    return home
+
+
+@pytest.fixture
+def fake_repo(tmp_path, monkeypatch):
+    """A copy of the fake model repo; its ``fake_wrapper`` module is importable."""
+    import shutil
+    repo = tmp_path / "fake-src"
+    shutil.copytree(FAKE_PLUGIN_DIR, repo)
+    monkeypatch.syspath_prepend(str(repo))
+    return repo
+
+
+@pytest.fixture
+def hf_gpkg(tmp_path):
+    return make_gpkg(tmp_path / "data" / "hf.gpkg")
+
+
+@pytest.fixture
+def installed_fake(plugins_home, fake_repo, fake_ngen, tmp_path):
+    from ngen_bmi import plugins
+    return plugins.install(fake_repo, prefix=tmp_path / "prefix")
+
+
+@pytest.fixture
+def prepared_fake(installed_fake, hf_gpkg, tmp_path):
+    """A run folder prepared by the fake plugin for cat-1 and cat-2."""
+    from ngen_bmi import plugins
+    forcing = tmp_path / "data" / "forcing.nc"
+    forcing.write_text("")
+    return plugins.prepare("fake", gpkg=hf_gpkg, forcing=forcing, start="2010-12-01 00:00:00",
+                           end="2010-12-02 00:00:00", out=tmp_path / "run",
+                           ids=["cat-1", "cat-2"])

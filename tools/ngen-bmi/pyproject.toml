@@ -8,7 +8,12 @@ version = "0.1.0"
 description = "Set up, parameterize and run ngen realizations from Python, using the pymt_* BMI wrappers as the parameter authority"
 requires-python = ">=3.9"
 # bmi-setup comes from pkdash/BMI (bmi_setup/); it is not on PyPI.
-dependencies = ["bmi-setup>=0.4", "numpy<2", "pandas", "pyyaml"]
+# pydantic: the plugin schemas use the pydantic.v1 API (1.10.17+ and 2.x), because t-route
+# pins pydantic 1.10 in the same environment.
+dependencies = ["bmi-setup>=0.4", "numpy<2", "pandas", "pydantic>=1.10.17", "pyyaml"]
+
+[project.scripts]
+ngen-bmi = "ngen_bmi.plugins.cli:main"
 
 [project.optional-dependencies]
 test = ["pytest"]
@@ -16,7 +21,10 @@ test = ["pytest"]
 routing = ["netCDF4"]
 
 [tool.setuptools]
-packages = ["ngen_bmi"]
+packages = ["ngen_bmi", "ngen_bmi.plugins"]
+
+[tool.setuptools.package-data]
+"ngen_bmi.plugins" = ["*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

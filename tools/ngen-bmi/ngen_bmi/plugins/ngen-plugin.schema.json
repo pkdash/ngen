@@ -1,0 +1,254 @@
+{
+  "title": "PluginFile",
+  "description": "``ngen-plugin.json``: what a model is and how to build, prepare and parameterize it.",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "title": "$Schema",
+      "type": "string"
+    },
+    "schema_version": {
+      "title": "Schema Version",
+      "enum": [
+        1
+      ],
+      "type": "integer"
+    },
+    "name": {
+      "title": "Name",
+      "pattern": "^[a-z][a-z0-9_]*$",
+      "type": "string"
+    },
+    "description": {
+      "title": "Description",
+      "default": "",
+      "type": "string"
+    },
+    "bmi": {
+      "$ref": "#/definitions/BmiSection"
+    },
+    "build": {
+      "$ref": "#/definitions/BuildSection"
+    },
+    "prepare": {
+      "$ref": "#/definitions/PrepareSection"
+    },
+    "parameters": {
+      "$ref": "#/definitions/ParametersSection"
+    },
+    "codec": {
+      "title": "Codec",
+      "pattern": "^[^:]+\\.py:[A-Za-z_]\\w*$",
+      "type": "string"
+    },
+    "wrapper": {
+      "$ref": "#/definitions/WrapperSection"
+    }
+  },
+  "required": [
+    "schema_version",
+    "name",
+    "bmi"
+  ],
+  "additionalProperties": false,
+  "definitions": {
+    "BmiSection": {
+      "title": "BmiSection",
+      "description": "How ngen loads the model and how realization modules are matched to it.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "title": "Type",
+          "enum": [
+            "bmi_c",
+            "bmi_c++",
+            "bmi_fortran",
+            "bmi_python"
+          ],
+          "type": "string"
+        },
+        "model_type_name": {
+          "title": "Model Type Name",
+          "type": "string"
+        },
+        "aliases": {
+          "title": "Aliases",
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "library": {
+          "title": "Library",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "model_type_name",
+        "library"
+      ],
+      "additionalProperties": false
+    },
+    "BuildSection": {
+      "title": "BuildSection",
+      "description": "A command run from the source folder that installs the model under ``prefix``.",
+      "type": "object",
+      "properties": {
+        "command": {
+          "title": "Command",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "prefix": {
+          "title": "Prefix",
+          "type": "string"
+        },
+        "env": {
+          "title": "Env",
+          "default": {},
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "command",
+        "prefix"
+      ],
+      "additionalProperties": false
+    },
+    "PrepareSection": {
+      "title": "PrepareSection",
+      "description": "A command, run in the run folder, that writes the model's inputs and ``ngen-run.json``.",
+      "type": "object",
+      "properties": {
+        "python": {
+          "title": "Python",
+          "pattern": "^\\d+(\\.\\d+)*$",
+          "type": "string"
+        },
+        "requirements": {
+          "title": "Requirements",
+          "type": "string"
+        },
+        "command": {
+          "title": "Command",
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "required": [
+        "command"
+      ],
+      "additionalProperties": false
+    },
+    "ConfigFormat": {
+      "title": "ConfigFormat",
+      "type": "object",
+      "properties": {
+        "name": {
+          "title": "Name",
+          "enum": [
+            "key_value",
+            "namelist",
+            "labeled_lines"
+          ],
+          "type": "string"
+        },
+        "header_lines": {
+          "title": "Header Lines",
+          "default": 0,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "ConfigFileRef": {
+      "title": "ConfigFileRef",
+      "description": "Where the parameter file is: the file named on ``line`` N or by ``key`` K of init_config.",
+      "type": "object",
+      "properties": {
+        "line": {
+          "title": "Line",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "key": {
+          "title": "Key",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "ParametersSection": {
+      "title": "ParametersSection",
+      "type": "object",
+      "properties": {
+        "catalog": {
+          "title": "Catalog",
+          "type": "string"
+        },
+        "config_format": {
+          "$ref": "#/definitions/ConfigFormat"
+        },
+        "config_file": {
+          "$ref": "#/definitions/ConfigFileRef"
+        }
+      },
+      "required": [
+        "catalog"
+      ],
+      "additionalProperties": false
+    },
+    "WrapperSection": {
+      "title": "WrapperSection",
+      "description": "The model's Python BMI wrapper (normally from pkdash/BMI); optional.",
+      "type": "object",
+      "properties": {
+        "import": {
+          "title": "Import",
+          "pattern": "^[A-Za-z_][\\w.]*:[A-Za-z_]\\w*$",
+          "type": "string"
+        },
+        "requirement": {
+          "title": "Requirement",
+          "type": "string"
+        },
+        "build_env": {
+          "title": "Build Env",
+          "default": {},
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "import"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "$id": "ngen-plugin.schema.json"
+}

@@ -1,0 +1,8 @@
+{
+  "model": "fake",
+  "codec": "KeyValueConfig",
+  "parameters": {
+    "depth": { "length": 1, "config_key": "depth", "set_value": "none" },
+    "scalar": { "dtype": "float64", "length": 1, "config_key": "scalar", "set_value": "equivalent" }
+  }
+}

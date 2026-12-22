@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "name": "fake",
+  "description": "A stand-in model for the plugin tests",
+  "bmi": {
+    "type": "bmi_c++",
+    "model_type_name": "FAKE",
+    "aliases": ["bmi_c++_fake"],
+    "library": "${prefix}/lib/libfake.so"
+  },
+  "build": {
+    "command": ["${python}", "build.py"],
+    "prefix": "~/.local/fake",
+    "env": { "FAKE_PREFIX": "${prefix}" }
+  },
+  "prepare": {
+    "command": ["${python}", "${source}/prep.py",
+                "--gpkg", "${gpkg}", "--forcing", "${forcing}", "--library", "${library}",
+                "--start", "${start}", "--end", "${end}", "--out", "${out}",
+                ["--ids", "${ids}"]]
+  },
+  "parameters": {
+    "catalog": "parameters.json",
+    "config_format": { "name": "key_value" }
+  },
+  "wrapper": {
+    "import": "fake_wrapper:FakeBmi"
+  }
+}
