@@ -86,7 +86,7 @@ The same steps as commands (`ngen-bmi` is installed with `ngen_bmi`). In the dev
 | --- | --- |
 | `ngen-bmi plugin install <repo or plugin file> [--prefix P] [--source DIR] [--no-build] [--no-wrapper]` | `plugin-install PLUGIN_SRC=... [PLUGIN_ARGS=...]` |
 | `ngen-bmi plugin prepare <name> --gpkg G --forcing F --start S --end E --out DIR [--ids ...] [-- extra]` | `plugin-prepare PLUGIN= GPKG= FORCING= START= END= OUT= [IDS=] [PREP_ARGS=]` |
-| `ngen-bmi plugin run [DIR] [--run-dir OUT] [--ngen PATH]`, or `--realization R --gpkg G [--ids ...]` | `plugin-run RUN=... [RUN_DIR=...]` |
+| `ngen-bmi plugin run [DIR] [--run-dir OUT] [--ngen PATH]`, or `--realization R --gpkg G [--ids ...] [--root DIR]` (`--root`: ngen's working folder, default the realization's folder) | `plugin-run RUN=... [RUN_DIR=...]` |
 | `ngen-bmi plugin list` | `plugin-list` |
 | `ngen-bmi plugin check <name or file> [run folder]`, `plugin schema`, `plugin remove <name>` | |
 
