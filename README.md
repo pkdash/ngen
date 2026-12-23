@@ -64,6 +64,10 @@ To simulate every catchment in the input hydrofabric, leave the subset lists emp
 
 Examples specific to running with with distributed processing can be found [here](doc/DISTRIBUTED_PROCESSING.md#examples).
 
+### Adding a model without rebuilding ngen
+
+A BMI model that ngen's CMake does not build can be installed as a **model plugin** and used with an already-installed ngen, with no root access: the model ships an `ngen-plugin.json`, and `ngen_bmi` ([tools/ngen-bmi](tools/ngen-bmi/README.md)) builds it, prepares a run folder, sets parameters by name and runs ngen. See [Adding a model to an installed ngen](doc/ADDING_A_MODEL_TO_AN_INSTALLED_NGEN.md) for how to use a plugin, write a plugin file for your own model, and troubleshoot.
+
 ## How to test the software
 
 The project uses the **Google Test** framework for creating automated tests for C++ code.

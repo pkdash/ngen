@@ -75,7 +75,7 @@
             "detail": "Opt-in configure: the BMI-C + Fortran/Noah build plus embedded Python, which turns on t-route routing (NGEN_WITH_ROUTING). It is a superset of configure-fortran, so the CFE, Noah, PET and SLoTH realizations still run. It activates .venv-linux itself; run the Setup: Python venv (numpy<2) and Setup: Install t-route (routing) tasks first. Build the ngen target (TARGETS=ngen)."
         },
         {
-            "label": "Setup: Build Boost with serialization (UEB add-on)",
+            "label": "Setup: Build Boost with serialization (model plugins)",
             "type": "process",
             "command": "make",
             "args": ["-C", "commands", "setup-boost"],
@@ -83,7 +83,7 @@
                 "cwd": "${workspaceFolder}"
             },
             "problemMatcher": [],
-            "detail": "One-time setup for the UEB add-on (install-ueb): builds and installs a compiled Boost (with the serialization component) to /opt/boost-built. The default image only has Boost headers at $BOOST_ROOT. Slow — let it finish; it verifies version.hpp landed, because an interrupted b2 install leaves early-alphabet headers behind and every later configure then fails with Found unsuitable version 0.0.0. Run this once before the UEB add-on build task. ngen itself needs only the headers."
+            "detail": "One-time setup for model plugins that link Boost libraries: builds and installs a compiled Boost (with the serialization component) to /opt/boost-built, which the Plugins: Install task then passes to the build as BOOST_ROOT. The default image only has Boost headers at $BOOST_ROOT. Slow — let it finish; it verifies version.hpp landed, because an interrupted b2 install leaves early-alphabet headers behind and every later configure then fails with Found unsuitable version 0.0.0. Run this once before installing such a plugin. ngen itself needs only the headers."
         },
         {
             "label": "Setup: Build and install EWTS (optional)",
@@ -94,18 +94,7 @@
                 "cwd": "${workspaceFolder}"
             },
             "problemMatcher": [],
-            "detail": "Optional: installs the MPI dev libs, then builds and installs EWTS to /opt/ewts. Neither ngen nor UEB needs it any more: the UEB add-on build (install-ueb) builds its own EWTS into the UEB prefix. Configures from extern/ewts (the root CMakeLists.txt with the real project()/VERSION), not extern/ewts/runtime as upstream's INSTALL.md says, and passes Boost's headers via CMAKE_CXX_FLAGS since EWTS's ngen bridge includes boost/property_tree without find_package(Boost)."
-        },
-        {
-            "label": "Setup: Build UEB add-on",
-            "type": "process",
-            "command": "make",
-            "args": ["-C", "commands", "install-ueb"],
-            "options": {
-                "cwd": "${workspaceFolder}"
-            },
-            "problemMatcher": [],
-            "detail": "UEB (bmi_c++ snow model) is an ngen add-on, not part of ngen's build: this runs extern/ueb-bmi/scripts/build_for_ngen.sh, the same no-root script a user runs next to an installed ngen, and builds EWTS plus UEB into ~/.local/ueb (UEB_PREFIX). The library gets an RPATH, so ngen loads it with no LD_LIBRARY_PATH, and any ngen configure works with it. Requires the Boost setup task first (compiled Boost at /opt/boost-built)."
+            "detail": "Optional: installs the MPI dev libs, then builds and installs EWTS to /opt/ewts. ngen does not need it, and a plugin that does builds its own. Configures from extern/ewts (the root CMakeLists.txt with the real project()/VERSION), not extern/ewts/runtime as upstream's INSTALL.md says, and passes Boost's headers via CMAKE_CXX_FLAGS since EWTS's ngen bridge includes boost/property_tree without find_package(Boost)."
         },
         {
             "label": "CMake: Configure (Everything)",
@@ -116,7 +105,7 @@
                 "cwd": "${workspaceFolder}"
             },
             "problemMatcher": [],
-            "detail": "Opt-in configure: every BMI flavour ngen supports at once — BMI-C (SLoTH/TOPMODEL/CFE/PET/LGAR, and bmi_c++ add-ons such as UEB), BMI-Fortran (Noah-OWP-Modular) and embedded Python (which turns routing on). Requires the Python venv setup task first. UEB is not configured here: build it with the UEB add-on task. Not included: MPI (opt-in with MPI=ON) and SMP/SoilFreezeThaw (independent NGEN_WITH_EXTERN_SMP/SFT options, untested here). Build with: make -C commands build TARGETS=\"ngen surfacebmi\""
+            "detail": "Opt-in configure: every BMI flavour ngen supports at once — BMI-C (SLoTH/TOPMODEL/CFE/PET/LGAR), BMI-Fortran (Noah-OWP-Modular) and embedded Python (which turns routing on). Requires the Python venv setup task first. Models built outside ngen come in as plugins (the Plugins tasks) and work with any configure. Not included: MPI (opt-in with MPI=ON) and SMP/SoilFreezeThaw (independent NGEN_WITH_EXTERN_SMP/SFT options, untested here). Build with: make -C commands build TARGETS=\"ngen surfacebmi\""
         },
         {
             "label": "Build ngen (CMake)",
@@ -131,7 +120,7 @@
                 "isDefault": true
             },
             "problemMatcher": ["$gcc"],
-            "detail": "Builds the ngen driver executable and the test_bmi_cpp shared library the example realization config in data/ loads. The Makefile runs the DEFAULT configure only when cmake_build/CMakeCache.txt is absent, so an opt-in configure (Fortran/Noah, Python, routing, Everything) is never silently reverted; it prints the active options before building. For the extra model libraries of an opt-in configure, pass the targets: make -C commands build TARGETS=\"ngen surfacebmi\" (UEB is an add-on: use the Setup: Build UEB add-on task)"
+            "detail": "Builds the ngen driver executable and the test_bmi_cpp shared library the example realization config in data/ loads. The Makefile runs the DEFAULT configure only when cmake_build/CMakeCache.txt is absent, so an opt-in configure (Fortran/Noah, Python, routing, Everything) is never silently reverted; it prints the active options before building. For the extra model libraries of an opt-in configure, pass the targets: make -C commands build TARGETS=\"ngen surfacebmi\" (a model built outside ngen: use the Plugins tasks)"
         },
         {
             "label": "Build test_unit (CMake)",
@@ -221,7 +210,7 @@
                 "cwd": "${workspaceFolder}"
             },
             "problemMatcher": ["$gcc"],
-            "detail": "Builds the selected model's shared BMI library, needed before installing its Python introspection wrapper. Noah reconfigures the main CMake build; UEB requires the Boost setup task first (the add-on build builds its own EWTS). Build one model at a time rather than enabling optional native models in the main ngen build."
+            "detail": "Builds the selected model's shared BMI library, needed before installing its Python introspection wrapper. Noah reconfigures the main CMake build. Build one model at a time rather than enabling optional native models in the main ngen build."
         },
         {
             "label": "BMI: Show model input/output requirements",
@@ -233,6 +222,50 @@
             },
             "problemMatcher": [],
             "detail": "Queries the chosen model live for its BMI inputs and outputs with units, types, and grids. Leave the config prompt blank to use a registered sample when one is available; otherwise provide a model initialization config. Leave the working-directory prompt blank to use the registry default or repository root; provide one when the config refers to files relative to another directory."
+        },
+        {
+            "label": "Plugins: Install",
+            "type": "process",
+            "command": "make",
+            "args": ["-C", "commands", "plugin-install", "PLUGIN_SRC=${input:pluginSource}", "PLUGIN_ARGS=${input:pluginInstallArgs}"],
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "problemMatcher": [],
+            "detail": "Builds a model that ngen's CMake does not build and registers it as a plugin, from a model repo holding ngen-plugin.json (or a plugin file). Runs ngen-bmi plugin install; needs ngen_bmi (make -C commands install-ngen-bmi). A model that links Boost libraries needs the Boost setup task first. See doc/ADDING_A_MODEL_TO_AN_INSTALLED_NGEN.md."
+        },
+        {
+            "label": "Plugins: Prepare a run folder",
+            "type": "process",
+            "command": "make",
+            "args": ["-C", "commands", "plugin-prepare", "PLUGIN=${input:pluginName}", "GPKG=${input:pluginGpkg}", "FORCING=${input:pluginForcing}", "START=${input:pluginStart}", "END=${input:pluginEnd}", "OUT=${input:pluginOut}", "IDS=${input:pluginIds}", "PREP_ARGS=${input:pluginPrepArgs}"],
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "problemMatcher": [],
+            "detail": "Runs the plugin's prepare command (ngen-bmi plugin prepare): writes the model's inputs, the realization and ngen-run.json into the run folder. Leave the catchment prompt blank for every catchment in the GeoPackage, and the last prompt blank unless the model's preparation tool needs extra options (UEB: e.g. --synthetic). Paths may be absolute, start with ~, or be relative to the repository root."
+        },
+        {
+            "label": "Plugins: Run",
+            "type": "process",
+            "command": "make",
+            "args": ["-C", "commands", "plugin-run", "RUN=${input:pluginRun}"],
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "problemMatcher": [],
+            "detail": "Runs ngen on a prepared run folder (ngen-bmi plugin run). Outputs go to <run folder>/runs/<date-time>."
+        },
+        {
+            "label": "Plugins: List",
+            "type": "process",
+            "command": "make",
+            "args": ["-C", "commands", "plugin-list"],
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "problemMatcher": [],
+            "detail": "Lists the installed model plugins (ngen-bmi plugin list)."
         },
         {
             "label": "Rebuild ngen",
@@ -276,8 +309,74 @@
             "id": "bmiNativeBuild",
             "type": "pickString",
             "description": "Native BMI library build target to run",
-            "options": ["cfe", "noah", "lasam", "pet", "sac-sma", "sft", "smp", "snow17", "topmodel", "ueb"],
+            "options": ["cfe", "noah", "lasam", "pet", "sac-sma", "sft", "smp", "snow17", "topmodel"],
             "default": "cfe"
+        },
+        {
+            "id": "pluginSource",
+            "type": "promptString",
+            "description": "Model repo holding ngen-plugin.json, or a plugin file (absolute, ~/..., or relative to the repository root)",
+            "default": ""
+        },
+        {
+            "id": "pluginName",
+            "type": "promptString",
+            "description": "Installed plugin name (see Plugins: List)",
+            "default": ""
+        },
+        {
+            "id": "pluginGpkg",
+            "type": "promptString",
+            "description": "Hydrofabric GeoPackage",
+            "default": ""
+        },
+        {
+            "id": "pluginForcing",
+            "type": "promptString",
+            "description": "Forcing file",
+            "default": ""
+        },
+        {
+            "id": "pluginStart",
+            "type": "promptString",
+            "description": "Start time, e.g. 2015-12-01 00:00:00",
+            "default": ""
+        },
+        {
+            "id": "pluginEnd",
+            "type": "promptString",
+            "description": "End time, e.g. 2015-12-30 23:00:00",
+            "default": ""
+        },
+        {
+            "id": "pluginOut",
+            "type": "promptString",
+            "description": "Run folder to write",
+            "default": ""
+        },
+        {
+            "id": "pluginIds",
+            "type": "promptString",
+            "description": "Catchment ids, space- or comma-separated; blank for every catchment",
+            "default": ""
+        },
+        {
+            "id": "pluginRun",
+            "type": "promptString",
+            "description": "Run folder (one holding ngen-run.json)",
+            "default": ""
+        },
+        {
+            "id": "pluginInstallArgs",
+            "type": "promptString",
+            "description": "Extra ngen-bmi plugin install options, e.g. --no-build --prefix ~/.local/mymodel; blank for none",
+            "default": ""
+        },
+        {
+            "id": "pluginPrepArgs",
+            "type": "promptString",
+            "description": "Extra options for the model's preparation tool, e.g. --synthetic for UEB; blank for none",
+            "default": ""
         }
     ]
 }

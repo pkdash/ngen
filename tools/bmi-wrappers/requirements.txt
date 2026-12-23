@@ -18,4 +18,3 @@ pymt_sft      @ git+https://github.com/pkdash/BMI.git@v0.3.0#subdirectory=SOIL-F
 pymt_smp      @ git+https://github.com/pkdash/BMI.git@v0.3.0#subdirectory=SOIL-MOISTURE-PROFILES/pymt_smp
 pymt_snow17   @ git+https://github.com/pkdash/BMI.git@v0.3.0#subdirectory=SNOW17/pymt_snow17
 pymt_topmodel @ git+https://github.com/pkdash/BMI.git@v0.3.0#subdirectory=TOPMODEL/pymt_topmodel
-pymt_ueb      @ git+https://github.com/pkdash/BMI.git@v0.3.0#subdirectory=UEB/pymt_ueb

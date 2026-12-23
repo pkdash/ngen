@@ -141,8 +141,9 @@ Press `Cmd+Shift+B` (Mac) or `Ctrl+Shift+B` (Linux/Windows) to run the default b
   needed); see [BMI-Fortran / Noah-OWP-Modular](#bmi-fortran--noah-owp-modular)
 - **CMake: Configure (Everything)** — BMI-C, BMI-Fortran and Python in one build; needs the Python
   venv setup task first, see [Everything at once](#everything-at-once)
-- **Setup: Build UEB add-on** — builds the UEB snow model outside ngen's build, for use with any
-  configuration; see [UEB](#ueb-snow-model-bmi-c-add-on)
+- **Plugins: Install / Prepare a run folder / Run / List** — models built outside ngen's build
+  (such as the UEB snow model), for use with any configuration; see
+  [Model plugins](#model-plugins-models-built-outside-ngen)
 - **Build ngen (CMake)** — the default build task; builds the `ngen` target
 - **Build test_unit (CMake)** — builds the `test_unit` and `test_geopackage` targets
 - **Clean ngen** — `rm -rf cmake_build`
@@ -433,37 +434,37 @@ Things to know:
   the venv's `bin/` first on `PATH`. `ngen_bmi` sets both when it is started from a venv.
   Without them, ngen aborts at startup with `ModuleNotFoundError: No module named 'numpy'`.
 
-### UEB (snow model, BMI-C++ add-on)
+### Model plugins (models built outside ngen)
 
-UEB (`extern/ueb-bmi`, a pinned submodule of
-[UCHIC/ueb_bmi](https://github.com/UCHIC/ueb_bmi), branch `ueb-bmi-data-prep`) is **not built by
-ngen's CMake**. It is an add-on: ngen loads `libbmiuebcxx.so` at run time from the realization's
-`library_file` through the `bmi_c++` formulation, and `bmi_c++` support is compiled into every ngen
-build. So UEB works with any of the configurations above, and needs no ngen reconfigure.
+Some models are **not built by ngen's CMake**. UEB, the Utah Energy Balance snow model
+([UCHIC/ueb_bmi](https://github.com/UCHIC/ueb_bmi), branch `ueb-bmi-data-prep`), is the example.
+ngen loads such a model's library at run time from the realization's `library_file`; UEB is
+`bmi_c++`, which is compiled into every ngen build, so it works with any of the configurations above
+and needs no ngen reconfigure.
 
-Why an add-on: on a shared server such as a JupyterHub, ngen is usually installed by an
-administrator, and a user who wants UEB can only build in their own home folder. UEB is built the
-same way here, so the devcontainer exercises the path users take. Its build needs things ngen
-does not: a compiled Boost with the `serialization` library (the image has headers only), NetCDF,
-MPI and EWTS (NGWPC's logging library, which UEB is linked against).
+Why outside: on a shared server such as a JupyterHub, ngen is usually installed by an
+administrator, and a user who wants another model can only build in their own home folder. The
+model's repo ships an `ngen-plugin.json` that says how to build it, prepare its inputs and set its
+parameters, and `ngen_bmi` does the rest (`ngen-bmi plugin ...`, or `ngen_bmi.plugins` in Python).
+The devcontainer uses the same route, so it exercises the path users take. UEB's build needs things
+ngen does not: a compiled Boost with the `serialization` library (the image has headers only),
+NetCDF, MPI and EWTS (NGWPC's logging library, which UEB's own build script builds).
 
-The build recipe lives in ueb_bmi itself, `scripts/build_for_ngen.sh`. It needs no root. It builds
-EWTS and UEB into a prefix (default `~/.local/ueb`), with an RPATH to Boost, EWTS and MPI so ngen
-loads the library without `LD_LIBRARY_PATH`, and ends with an `ldd` check. In the devcontainer:
+In the devcontainer, after `make -C commands install-ngen-bmi`:
 
-1. **Setup: Build Boost with serialization (UEB add-on)** — once; `/opt/boost-built`
-2. **Setup: Build UEB add-on** — `make -C commands install-ueb`, which runs the script with this
-   Boost and this checkout's `extern/ewts` and `extern/bmi-cxx` (no downloads)
+1. **Setup: Build Boost with serialization (model plugins)** — once, for models that link Boost;
+   `/opt/boost-built`
+2. **Plugins: Install** — `make -C commands plugin-install PLUGIN_SRC=<model repo>`. It builds the
+   model into its prefix (UEB: `~/.local/ueb`), checks the library with `ldd`, installs its Python
+   wrapper, and registers the plugin in `~/.local/share/ngen/plugins`. It passes `/opt/boost-built`
+   as `BOOST_ROOT` (or your `BOOST_ROOT=...` from the make command line); ngen itself still uses only the Boost headers at `$BOOST_ROOT`.
+3. **Plugins: Prepare a run folder** and **Plugins: Run** (`plugin-prepare`, `plugin-run`).
 
-The library is then `~/.local/ueb/lib/libbmiuebcxx.so` (`UEB_PREFIX=<dir>` installs elsewhere;
-`UEB_DIR=<ueb_bmi clone>` builds from another clone). ngen itself still uses only the Boost
-headers at `$BOOST_ROOT`; UEB's compiled Boost is its own, found through its RPATH.
-
-Outside the devcontainer, for example on a JupyterHub, follow "Installing UEB for an existing ngen
-(no root)" in the [ueb_bmi README](https://github.com/UCHIC/ueb_bmi/tree/ueb-bmi-data-prep#installing-ueb-for-an-existing-ngen-no-root).
-[doc/ADDING_A_MODEL_TO_AN_INSTALLED_NGEN.md](doc/ADDING_A_MODEL_TO_AN_INSTALLED_NGEN.md) explains
-what any model built this way needs, with UEB as the example. UEB's input files and realization
-come from ueb_bmi's `ngen_data_prep` tool.
+Outside the devcontainer, for example on a JupyterHub, the same `ngen-bmi plugin` commands work
+against an installed ngen.
+[doc/ADDING_A_MODEL_TO_AN_INSTALLED_NGEN.md](doc/ADDING_A_MODEL_TO_AN_INSTALLED_NGEN.md) covers the
+Python interface, how to write a plugin file, and what a library needs to load in an installed
+ngen, with UEB as the worked example.
 
 ### Everything at once
 
@@ -478,8 +479,8 @@ cmake --build cmake_build --target ngen surfacebmi -j $(nproc)
 ```
 
 `./cmake_build/ngen --info` should then report `BMI_FORTRAN: ON`, `BMI_C: ON`, `PYTHON: ON`,
-`ROUTING: ON` and extern models `SLOTH`, `TOPMODEL`, `CFE`, `PET`, `NOAH_OWP_MODULAR` all ON. UEB is
-not among them: build it as an add-on (above).
+`ROUTING: ON` and extern models `SLOTH`, `TOPMODEL`, `CFE`, `PET`, `NOAH_OWP_MODULAR` all ON. Models
+built outside ngen are not among them: install them as plugins (above).
 
 Two things this does **not** include:
 
@@ -576,17 +577,16 @@ Could NOT find Boost: Found unsuitable version "0.0.0", but required is at least
 ```
 
 **Cause**: A *partial* Boost installation. `b2 install` copies headers roughly alphabetically, so
-an interrupted or failed **Setup: Build Boost with serialization (UEB add-on)** task leaves
+an interrupted or failed **Setup: Build Boost with serialization (model plugins)** task leaves
 early-alphabet headers (`config.hpp`) in place but never writes `version.hpp`. FindBoost locates the
 include directory, then can't determine a version from it. ngen's configure tasks use the header-only
 `$BOOST_ROOT`, so they reach this only through a cached `Boost_INCLUDE_DIR` from an older
-configure that pointed at `/opt/boost-built` (all configure tasks share one `cmake_build`); the UEB
-add-on build reaches it directly.
+configure that pointed at `/opt/boost-built` (all configure tasks share one `cmake_build`); a
+plugin build that links Boost reaches it directly.
 
 **Solution**: Run **Clean ngen** to drop the stale cache, then re-run your configure task. If you
-want UEB, re-run the Boost setup task and let it finish — it now verifies `version.hpp` landed
-and fails loudly if it didn't. `install-ueb` also checks this up front, so you get a message
-naming the task to run instead of the CMake error above.
+need the compiled Boost (for a model plugin such as UEB), re-run the Boost setup task and let it
+finish — it now verifies `version.hpp` landed and fails loudly if it didn't.
 
 ### 4. CMake configure fails: `Could NOT find Python (missing: Python_NumPy_INCLUDE_DIRS NumPy)`
 
@@ -686,7 +686,7 @@ make -C commands build JOBS=4
 
 If it is still killed, use `JOBS=2`. A rule of thumb is one job per 1.5–2 GB of memory the
 container has. `JOBS` works with every target that compiles (`build`,
-`build-tests`, `build-test`, `build-*-lib`, `setup-ewts`, and the UEB add-on build). To use more jobs, raise the memory in
+`build-tests`, `build-test`, `build-*-lib` and `setup-ewts`). To use more jobs, raise the memory in
 Docker Desktop (Settings → Resources → Memory), or stop other containers while building.
 `docker info --format '{{.NCPU}} CPUs, {{.MemTotal}} bytes'` shows what the container gets.
 

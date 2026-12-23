@@ -39,7 +39,7 @@ which directory you are in.
 | BMI-C + Fortran/Noah | — | **CMake: Configure (BMI-C + Fortran/Noah)** | `configure-fortran` | `ngen` |
 | BMI-C + Fortran/Noah + routing | **Setup: Python venv (numpy<2)**, then **Setup: Install t-route (routing)** | **CMake: Configure (BMI-C + Fortran/Noah + Python/routing)** | `configure-routing` | `ngen` |
 | Everything | **Setup: Python venv (numpy<2)** | **CMake: Configure (Everything)** | `configure-all` | `ngen surfacebmi` |
-| UEB add-on (works with every configuration) | **Setup: Build Boost with serialization (UEB add-on)** | — (not part of ngen's build) | `install-ueb` | — |
+| Model plugins (work with every configuration) | **Setup: Build Boost with serialization (model plugins)**, if the model links Boost | — (not part of ngen's build) | `plugin-install`, `plugin-prepare`, `plugin-run`, `plugin-list` | — |
 
 The setup tasks map to `setup-venv`, `install-troute` and `setup-boost`; the build tasks to `build`,
 `build-tests` and `build-test TARGET=<name>`; and Clean/Rebuild to `clean` and `rebuild`.
@@ -162,32 +162,35 @@ NOTE: Activate enviornment `source .venv-linux/bin/activate` first.
 Should report `BMI_FORTRAN: ON`, `BMI_C: ON`, `PYTHON: ON`, `ROUTING: ON`, and extern models
 `SLOTH`, `TOPMODEL`, `CFE`, `PET`, `NOAH_OWP_MODULAR` all ON.
 
-### UEB add-on
+### Model plugins
 
-UEB (the Utah Energy Balance snow model, `bmi_c++`) is not built by ngen's CMake. It is an
-add-on: ngen loads its library at run time from the realization's `library_file`. `bmi_c++`
-support is always compiled into ngen, so it works with every configuration above. `install-ueb`
-builds it the way a user does next to an installed ngen, for example on a JupyterHub: it runs
-`extern/ueb-bmi/scripts/build_for_ngen.sh`, which builds EWTS and UEB into `~/.local/ueb` with an
-RPATH, so ngen needs no `LD_LIBRARY_PATH`.
+A model that ngen's CMake does not build (UEB, the Utah Energy Balance snow model, is the example)
+comes in as a **model plugin**: its repo ships an `ngen-plugin.json`, and `ngen_bmi` builds it into
+your home folder, prepares run folders for it and runs it. ngen loads its library at run time from
+the realization's `library_file`, so a plugin works with every configuration above. This is the same
+route a user takes next to an installed ngen, for example on a JupyterHub. Needs ngen_bmi
+(`install-ngen-bmi`, below).
 
-1. Task: **Setup: Build Boost with serialization (UEB add-on)** — once only; produces `/opt/boost-built`
-2. Task: **Setup: Build UEB add-on**
+1. Task: **Setup: Build Boost with serialization (model plugins)** — once only, for a model that
+   links Boost libraries (UEB does); produces `/opt/boost-built`
+2. Task: **Plugins: Install** — asks for the model repo
+3. Task: **Plugins: Prepare a run folder**, then **Plugins: Run**
 
-From a terminal instead:
+From a terminal instead (paths may be absolute, start with `~`, or be relative to the repo root):
 
 ```bash
-make -C commands setup-boost       # once only
-make -C commands install-ueb     # -> ~/.local/ueb/lib/libbmiuebcxx.so
+make -C commands setup-boost                                  # once only, if the model links Boost
+make -C commands plugin-install PLUGIN_SRC=/path/to/ueb_bmi   # clone of UCHIC/ueb_bmi, branch ueb-bmi-data-prep
+make -C commands plugin-list
+make -C commands plugin-prepare PLUGIN=ueb GPKG=data/basin.gpkg FORCING=data/forcings.nc \
+    START=2010-12-01 END=2011-01-31 OUT=runs/basin-ueb PREP_ARGS="--synthetic"
+make -C commands plugin-run RUN=runs/basin-ueb
 ```
 
-`UEB_PREFIX=<dir>` installs elsewhere, and `UEB_DIR=<ueb_bmi clone>` (absolute, or relative to the repo root)
-builds from another clone.
-In a clone made before `extern/ueb-bmi` moved to UCHIC/ueb_bmi, run
-`git submodule sync -- extern/ueb-bmi && git submodule update --init -- extern/ueb-bmi` once:
-the pinned commit exists only in the new repository.
-Verify: the script ends with an `ldd` check that every library is found. For adding UEB, or any
-other model, to an ngen you did not build, see
+`plugin-install` gives the build `/opt/boost-built` as `BOOST_ROOT` when it exists, unless you
+pass `BOOST_ROOT=...` on the make command line; it prints which one it uses. Install
+checks the built library with `ldd`. Writing a plugin file, the Python interface and the
+requirements on the library are in
 [doc/ADDING_A_MODEL_TO_AN_INSTALLED_NGEN.md](doc/ADDING_A_MODEL_TO_AN_INSTALLED_NGEN.md).
 
 ---
@@ -211,11 +214,9 @@ make -C commands install-bmi-wrappers # installs wrappers whose libraries exist
 
 The native-library targets are `build-cfe-lib`, `build-noah-lib`,
 `build-lasam-lib`, `build-pet-lib`, `build-sac-sma-lib`, `build-sft-lib`,
-`build-smp-lib`, `build-snow17-lib`, `build-topmodel-lib`, and `build-ueb-lib`
-(an alias for the UEB add-on's `install-ueb`).
-`build-bmi-wrapper-libs` builds all ten; normally, build only the models you
-need. UEB additionally requires `setup-boost`; it installs to `~/.local/ueb` (see
-[UEB add-on](#ueb-add-on)). Noah's target
+`build-smp-lib`, `build-snow17-lib`, and `build-topmodel-lib`.
+`build-bmi-wrapper-libs` builds all nine; normally, build only the models you
+need. (A model plugin installs its own wrapper; see [Model plugins](#model-plugins).) Noah's target
 reconfigures the shared `cmake_build` for the Fortran build, so it can change
 the active ngen configuration; run **Clean ngen** first if you need a clean
 reconfigure. The individual build target picker and wrapper model picker are
@@ -245,11 +246,11 @@ make -C commands bmi-io REALIZATION=data/example_bmi_multi_realization_config_w_
 ```
 
 Supported model keys: `cfe`, `noah`, `lasam`, `pet`, `sac_sma`, `sft`, `smp`,
-`snow17`, `topmodel`, and `ueb`. A few models do not have a verified sample
+`snow17`, and `topmodel`. A few models do not have a verified sample
 initialization config, so pass `CONFIG=...` for those. Use `WORKDIR=...` when
 the config's relative paths should resolve from a different directory; the
-registry already supplies the working directory for its LASAM, SFT, TOPMODEL,
-and UEB samples. SAC-SMA and SNOW-17 need a scratch copy of their `ex1`
+registry already supplies the working directory for its LASAM, SFT, and TOPMODEL
+samples. SAC-SMA and SNOW-17 need a scratch copy of their `ex1`
 example with `n_hrus` set to 1 (see the README). `REALIZATION=...` cross-checks the model's real variables against a
 realization config and exits non-zero on a genuine error. For detailed library
 paths, per-model requirements, or direct CLI use, see

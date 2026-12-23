@@ -114,7 +114,7 @@ def _run_problems(file: PluginFile, run: RunSpec, plugin: Optional[Plugin] = Non
     libraries: Dict[str, Path] = {}
     missing_init: List[str] = []
     param_problems: List[str] = []
-    # Every distinct parameter file is opened: a model that reads it by position (UEB) would
+    # Every distinct parameter file is opened: a model that reads it by position would
     # take shifted values from a file that lacks a key, in any catchment.
     codec_problems: List[str] = []
     setup = None

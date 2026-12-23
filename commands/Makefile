@@ -50,19 +50,7 @@ SFT_LIB       := $(ROOT)/$(SFT_BUILD_DIR)/libsftbmi.so
 SMP_LIB       := $(ROOT)/$(SMP_BUILD_DIR)/libsmpbmi.so
 SNOW17_LIB    := $(ROOT)/extern/snow17/cmake_build/libsnow17bmi.so
 TOPMODEL_LIB  := $(ROOT)/extern/topmodel/cmake_build/libtopmodelbmi.so
-# UEB is an add-on, not part of ngen's build: install-ueb runs ueb_bmi's own
-# scripts/build_for_ngen.sh (no root needed) into $(UEB_PREFIX), the same way a
-# user would next to an administrator-installed ngen. UEB_DIR may be any ueb_bmi
-# clone; the default is the extern/ueb-bmi checkout.
-# (a relative UEB_DIR is taken from the repo root)
-UEB_DIR       ?= extern/ueb-bmi
-override UEB_DIR := $(abspath $(if $(filter /%,$(UEB_DIR)),$(UEB_DIR),$(ROOT)/$(UEB_DIR)))
-UEB_PREFIX    ?= $(HOME)/.local/ueb
-UEB_LIB       := $(UEB_PREFIX)/lib/libbmiuebcxx.so
-# ngen_bmi looks up a realization's missing library_file by name in these
-# folders first (then extern builds, then ~/.local/*/lib); keep the caller's own.
-export NGEN_BMI_LIBRARY_PATH := $(if $(filter $(UEB_PREFIX)/lib,$(subst :, ,$(NGEN_BMI_LIBRARY_PATH))),$(NGEN_BMI_LIBRARY_PATH),$(UEB_PREFIX)/lib$(if $(NGEN_BMI_LIBRARY_PATH),:$(NGEN_BMI_LIBRARY_PATH)))
-BMI_WRAPPER_LIB_DIRS := $(ROOT)/extern/cfe/cmake_build:$(ROOT)/extern/noah-owp-modular/cmake_build:$(ROOT)/extern/lgar-c/cmake_build:$(ROOT)/extern/evapotranspiration/evapotranspiration/cmake_build:$(ROOT)/extern/sac-sma/cmake_build:$(ROOT)/$(SFT_BUILD_DIR):$(ROOT)/$(SMP_BUILD_DIR):$(ROOT)/extern/snow17/cmake_build:$(ROOT)/extern/topmodel/cmake_build:$(UEB_PREFIX)/lib
+BMI_WRAPPER_LIB_DIRS := $(ROOT)/extern/cfe/cmake_build:$(ROOT)/extern/noah-owp-modular/cmake_build:$(ROOT)/extern/lgar-c/cmake_build:$(ROOT)/extern/evapotranspiration/evapotranspiration/cmake_build:$(ROOT)/extern/sac-sma/cmake_build:$(ROOT)/$(SFT_BUILD_DIR):$(ROOT)/$(SMP_BUILD_DIR):$(ROOT)/extern/snow17/cmake_build:$(ROOT)/extern/topmodel/cmake_build
 
 # Noah-OWP-Modular. Unlike CFE, extern/noah-owp-modular is not a standalone
 # CMake project: its CMakeLists only links iso_c_bmi and skips NetCDF
@@ -122,9 +110,9 @@ define require_venv
 	    exit 1; }
 endef
 
-define require_boost_built
-	@[ -r "$(BOOST_BUILT)/include/boost/version.hpp" ] || { \
-	    echo "ERROR: $(BOOST_BUILT) has no readable boost/version.hpp — install-ueb needs the compiled Boost. Run (or re-run to completion) 'make -C commands setup-boost'."; \
+define require_ngen_bmi
+	@[ -x "$(NGEN_BMI_CLI)" ] || { \
+	    echo "ERROR: no ngen-bmi in $(VENV). Run 'make -C commands install-ngen-bmi' first."; \
 	    exit 1; }
 endef
 
@@ -140,8 +128,9 @@ help:
 	@echo
 	@echo "Setup (once per container):"
 	@echo "  setup-venv          Create $(VENV) with numpy<2.0 and init extern/pybind11"
-	@echo "  setup-boost         Build+install Boost with serialization to $(BOOST_BUILT)  [UEB add-on]"
-	@echo "  setup-ewts          Build+install EWTS to $(EWTS_PREFIX) (optional; install-ueb builds its own)"
+	@echo "  setup-boost         Build+install Boost with serialization to $(BOOST_BUILT)"
+	@echo "                        (for model plugins that link Boost; plugin-install uses it)"
+	@echo "  setup-ewts          Build+install EWTS to $(EWTS_PREFIX) (optional)"
 	@echo "  install-troute      Build t-route (extern/t-route) into $(VENV)           [routing]"
 	@echo "                        FORCE=1 rebuilds it"
 	@echo
@@ -163,17 +152,21 @@ help:
 	@echo "  rebuild             clean, then build"
 	@echo "  show-config         Print the optional components the current $(BUILD_DIR) was configured with"
 	@echo
-	@echo "Add-ons (built outside ngen; work with every configuration):"
-	@echo "  install-ueb         Build the UEB snow model (EWTS + UEB) into UEB_PREFIX=$(UEB_PREFIX)"
-	@echo "                        with ueb_bmi's scripts/build_for_ngen.sh; needs: setup-boost"
-	@echo "                        UEB_DIR=<ueb_bmi clone> (default extern/ueb-bmi); alias: build-ueb-lib"
+	@echo "Model plugins (models built outside ngen; work with every configuration; needs: install-ngen-bmi):"
+	@echo "  plugin-install      PLUGIN_SRC=<model repo with ngen-plugin.json, or a plugin file>"
+	@echo "                        builds the model and registers it; PLUGIN_ARGS=\"--no-build ...\" passes options"
+	@echo "  plugin-prepare      PLUGIN=<name> GPKG=... FORCING=... START=... END=... OUT=<run folder>"
+	@echo "                        [IDS=\"cat-1 cat-2\"] [PREP_ARGS=\"<args for the model's prepare command>\"]"
+	@echo "  plugin-run          RUN=<run folder> [RUN_DIR=<output folder>]"
+	@echo "  plugin-list         List the installed plugins"
+	@echo "                        (paths: absolute, ~/..., or relative to the repo root)"
 	@echo
 	@echo "BMI wrapper tooling (Python introspection; does not affect the ngen binary):"
 	@echo "  build-*-lib           Build an individual wrapper's native BMI library"
-	@echo "  build-bmi-wrapper-libs Build native BMI libraries for all ten wrappers (UEB via install-ueb)"
+	@echo "  build-bmi-wrapper-libs Build native BMI libraries for all nine wrappers"
 	@echo "  install-bmi-wrappers  pip install each wrapper whose native library exists"
 	@echo "                        FORCE=1 rebuilds already-installed wrappers"
-	@echo "  bmi-io                Query a model: MODEL=cfe|noah|lasam|pet|sac_sma|sft|smp|snow17|topmodel|ueb"
+	@echo "  bmi-io                Query a model: MODEL=cfe|noah|lasam|pet|sac_sma|sft|smp|snow17|topmodel"
 	@echo "                        Optional: CONFIG=... WORKDIR=... REALIZATION=..."
 	@echo "                        BMI_REF=<tag|branch> installs wrappers from another pkdash/BMI ref"
 	@echo
@@ -344,8 +337,8 @@ configure-routing:
 	    -DNGEN_WITH_PYTHON:BOOL=ON \
 	    -DNGEN_WITH_ROUTING:BOOL=ON
 
-# Every BMI flavour ngen supports at once (C/C++, Fortran, Python). UEB is not
-# configured here: it is an add-on built outside ngen (install-ueb). MPI stays
+# Every BMI flavour ngen supports at once (C/C++, Fortran, Python). Models built
+# outside ngen come in as plugins (plugin-install). MPI stays
 # opt-in (MPI=ON), as with every configure target. Not included:
 # SMP/SoilFreezeThaw (untested here).
 .PHONY: configure-all
@@ -406,35 +399,54 @@ rebuild:
 	@$(MAKE) -f $(MAKEFILE_PATH) build
 
 # ---------------------------------------------------------------------------
-# Add-ons
+# Model plugins
 #
-# Models that ngen's CMake does not build. ngen loads them at run time from
-# the realization's library_file, so they work with every configure target.
-# Each is built by the model's own no-root script into a user prefix; see
-# doc/ADDING_A_MODEL_TO_AN_INSTALLED_NGEN.md.
+# A model that ngen's CMake does not build ships an ngen-plugin.json, which says
+# how to build it, prepare its inputs and set its parameters. ngen loads it at
+# run time from the realization's library_file, so a plugin works with every
+# configure target. These targets wrap `ngen-bmi plugin ...` (tools/ngen-bmi);
+# see doc/ADDING_A_MODEL_TO_AN_INSTALLED_NGEN.md. Paths may be absolute, start
+# with ~, or be relative to the repo root.
 # ---------------------------------------------------------------------------
 
-.PHONY: install-ueb build-ueb-lib
-# Builds UEB the way a user does next to an installed ngen (ueb_bmi's README,
-# "Installing UEB for an existing ngen"): EWTS + UEB into $(UEB_PREFIX), with an
-# RPATH so ngen loads it without LD_LIBRARY_PATH. Reuses the image's compiled
-# Boost and this checkout's EWTS and bmi-cxx sources instead of downloading.
-install-ueb:
-	$(require_boost_built)
-	cd $(ROOT) && for sub in extern/ewts extern/bmi-cxx \
-	    $(if $(filter $(ROOT)/extern/ueb-bmi,$(UEB_DIR)),extern/ueb-bmi); do \
-	    [ -e "$$sub/.git" ] || git submodule update --init -- "$$sub" || exit 1; \
-	done && \
-	[ -x "$(UEB_DIR)/scripts/build_for_ngen.sh" ] || { \
-	    echo "ERROR: $(UEB_DIR) has no scripts/build_for_ngen.sh; it needs ueb_bmi's ueb-bmi-data-prep branch (git submodule update -- extern/ueb-bmi)."; \
-	    exit 1; } && \
-	"$(UEB_DIR)/scripts/build_for_ngen.sh" \
-	    PREFIX="$(UEB_PREFIX)" BOOST_ROOT="$(BOOST_BUILT)" \
-	    EWTS_SRC="$(ROOT)/extern/ewts" BMICXX_INCLUDE_DIRS="$(ROOT)/extern/bmi-cxx" JOBS=$(JOBS)
+NGEN_BMI_CLI := $(ROOT)/$(VENV)/bin/ngen-bmi
+# Shell function: a path as given (absolute, ~, or relative to the repo root) made absolute.
+# Done in the shell, not with $(abspath), so paths with spaces stay one argument.
+REPO_PATH := rp() { case "$$1" in /*) printf '%s' "$$1";; "~"|"~/"*) printf '%s' "$$HOME$${1\#\~}";; \
+    *) printf '%s' "$(ROOT)/$$1";; esac; }
 
-# Old name, kept so the VS Code "build a wrapper library" picker, which runs
-# build-<model>-lib, keeps working.
-build-ueb-lib: install-ueb
+.PHONY: plugin-install plugin-prepare plugin-run plugin-list
+# A BOOST_ROOT given on the make command line wins; otherwise the compiled Boost
+# from setup-boost when there is one (the image's BOOST_ROOT has headers only).
+plugin-install:
+	$(require_ngen_bmi)
+	@[ -n "$(PLUGIN_SRC)" ] || { \
+	    echo "ERROR: set PLUGIN_SRC to a model repo holding ngen-plugin.json, or a plugin file"; exit 1; }
+	@cd $(ROOT) && $(REPO_PATH) && \
+	$(if $(filter command line,$(origin BOOST_ROOT)),export BOOST_ROOT="$(BOOST_ROOT)", \
+	if [ -r "$(BOOST_BUILT)/include/boost/version.hpp" ]; then export BOOST_ROOT="$(BOOST_BUILT)"; fi) && \
+	echo "BOOST_ROOT for the build: $${BOOST_ROOT:-(not set)}" && \
+	"$(NGEN_BMI_CLI)" plugin install "$$(rp "$(PLUGIN_SRC)")" $(PLUGIN_ARGS)
+
+plugin-prepare:
+	$(require_ngen_bmi)
+	@[ -n "$(PLUGIN)" ] && [ -n "$(GPKG)" ] && [ -n "$(FORCING)" ] && [ -n "$(START)" ] && \
+	 [ -n "$(END)" ] && [ -n "$(OUT)" ] || { \
+	    echo "ERROR: set PLUGIN, GPKG, FORCING, START, END and OUT (IDS and PREP_ARGS are optional)"; exit 1; }
+	cd $(ROOT) && $(REPO_PATH) && "$(NGEN_BMI_CLI)" plugin prepare "$(PLUGIN)" \
+	    --gpkg "$$(rp "$(GPKG)")" --forcing "$$(rp "$(FORCING)")" \
+	    --start "$(START)" --end "$(END)" --out "$$(rp "$(OUT)")" \
+	    $(if $(IDS),--ids $(IDS)) $(if $(PREP_ARGS),-- $(PREP_ARGS))
+
+plugin-run:
+	$(require_ngen_bmi)
+	@[ -n "$(RUN)" ] || { echo "ERROR: set RUN to a run folder (one holding ngen-run.json)"; exit 1; }
+	cd $(ROOT) && $(REPO_PATH) && "$(NGEN_BMI_CLI)" plugin run "$$(rp "$(RUN)")" \
+	    $(if $(RUN_DIR),--run-dir "$$(rp "$(RUN_DIR)")")
+
+plugin-list:
+	$(require_ngen_bmi)
+	@"$(NGEN_BMI_CLI)" plugin list
 
 # ---------------------------------------------------------------------------
 # BMI wrapper tooling
@@ -535,7 +547,6 @@ build-bmi-wrapper-libs:
 	@$(MAKE) -f $(MAKEFILE_PATH) build-smp-lib
 	@$(MAKE) -f $(MAKEFILE_PATH) build-snow17-lib
 	@$(MAKE) -f $(MAKEFILE_PATH) build-topmodel-lib
-	@$(MAKE) -f $(MAKEFILE_PATH) install-ueb
 
 # FORCE=1 rebuilds wrappers that are already installed. Without it, pip sees
 # the same name and version installed and silently keeps the old build (the
@@ -566,7 +577,6 @@ install-bmi-wrappers:
 	    fi; \
 	    echo "Installing $$distribution"; \
 	    if env "$$@" LD_LIBRARY_PATH="$(BMI_WRAPPER_LIB_DIRS):$$LD_LIBRARY_PATH" \
-	        LIBRARY_PATH="$(BOOST_BUILT)/lib:$(UEB_PREFIX)/ewts/lib:$$LIBRARY_PATH" \
 	        $(VENV)/bin/pip install $(PIP_FORCE) "$$requirement"; then \
 	        echo "Installed $$distribution"; \
 	    else \
@@ -609,10 +619,6 @@ install-bmi-wrappers:
 	install_wrapper pymt_topmodel "$(TOPMODEL_LIB)" build-topmodel-lib \
 	    TOPMODEL_ROOT="$(ROOT)/extern/topmodel/topmodel" \
 	    TOPMODEL_LIB_DIR="$(ROOT)/extern/topmodel/cmake_build"; \
-	install_wrapper pymt_ueb "$(UEB_LIB)" install-ueb \
-	    UEB_ROOT="$(UEB_DIR)" UEB_INCLUDE_DIR="$(UEB_PREFIX)/include" \
-	    UEB_LIB_DIR="$(UEB_PREFIX)/lib" UEB_RPATH="$(UEB_PREFIX)/lib" \
-	    CPLUS_INCLUDE_PATH="$(UEB_PREFIX)/ewts/include:$(BOOST_BUILT)/include:$$CPLUS_INCLUDE_PATH"; \
 	echo "wrappers ready:"; \
 	if ! LD_LIBRARY_PATH="$(BMI_WRAPPER_LIB_DIRS):$$LD_LIBRARY_PATH" \
 	    $(VENV)/bin/python tools/bmi-wrappers/bmi_introspect.py list; then failed=1; fi; \

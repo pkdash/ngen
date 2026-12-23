@@ -64,10 +64,11 @@ Rebuild only in these cases:
   system libraries (NetCDF, gfortran, ...) may differ from the ones the binaries were linked
   against. If ngen or a wrapper then fails to load a `.so`, run `make -C commands rebuild` and
   reinstall the wrappers with `FORCE=1`.
-- **`/opt` or the home folder was wiped.** The compiled Boost (`/opt/boost-built`) and the UEB
-  add-on (`~/.local/ueb`, with its own EWTS) live in the container, not the repo, so a container
-  rebuild removes them. Only UEB needs them; restore them with `setup-boost` and then
-  `install-ueb`. ngen itself and CFE, Noah-OWP and PET do not use them.
+- **`/opt` or the home folder was wiped.** The compiled Boost (`/opt/boost-built`), installed
+  model plugins (`~/.local/share/ngen/plugins`) and their builds (UEB: `~/.local/ueb`) live in the
+  container, not the repo, so a container rebuild removes them. Only plugins need them; restore
+  them with `setup-boost` and then `plugin-install` (see [Model plugins](#model-plugins)). ngen
+  itself and CFE, Noah-OWP and PET do not use them.
 
 ## Preparing input data
 
@@ -137,10 +138,9 @@ image: `library_file` is `/dmod/shared_libs/<lib>`, and Noah's `parameter_dir` i
 build and issues a `LocalizationWarning`:
 - **Libraries:** the library of the same name, searched in the folders listed in
   `NGEN_BMI_LIBRARY_PATH` (colon-separated), then in `extern/*/cmake_build/`, then in
-  `~/.local/*/lib/`. The last is where add-on models built outside ngen install by default, such
-  as UEB (`~/.local/ueb/lib`); see
+  `~/.local/*/lib/`. The last is where models built outside ngen usually install, such as UEB
+  (`~/.local/ueb/lib`); see
   [doc/ADDING_A_MODEL_TO_AN_INSTALLED_NGEN.md](../../doc/ADDING_A_MODEL_TO_AN_INSTALLED_NGEN.md).
-  The `commands/Makefile` targets put `$(UEB_PREFIX)/lib` on that path.
 - **Data directories and files:** the path given by the registry's `local_config_dirs` or
   `local_config_files`. For Noah's `parameter_dir` that is
   `extern/noah-owp-modular/noah-owp-modular/parameters/`; for LASAM's `soil_params_file`, NGIAB's
@@ -442,6 +442,58 @@ changes. TOPMODEL also has an infiltration-excess bug (`xk0` has no effect, beca
 truncates its rate to `int`). It is outside BMI and has no ticket; the catalog keeps `xk0`
 `unexercised`.
 
+## Model plugins
+
+A model that ngen's CMake does not build comes in as a **model plugin**: its repo ships an
+`ngen-plugin.json`, and `ngen_bmi.plugins` builds it, prepares run folders for it, and lets
+`Project` set its parameters by name. UEB ([UCHIC/ueb_bmi](https://github.com/UCHIC/ueb_bmi),
+branch `ueb-bmi-data-prep`) is the first. How to write a plugin file, and what the model's library
+needs, is in
+[doc/ADDING_A_MODEL_TO_AN_INSTALLED_NGEN.md](../../doc/ADDING_A_MODEL_TO_AN_INSTALLED_NGEN.md); the
+notebook [examples/plugin_ueb.ipynb](examples/plugin_ueb.ipynb) runs the whole flow.
+
+```python
+from ngen_bmi import Project, plugins
+
+plugins.install("~/ueb_bmi")                   # once: builds UEB into ~/.local/ueb, installs pymt_ueb
+run = plugins.prepare("ueb", gpkg="data/gage-10109001/config/gage-10109001_subset.gpkg",
+                      forcing="data/gage-10109001/forcings/forcings.nc",
+                      start="2010-12-01", end="2011-01-31T23", out="runs/ueb-prep",
+                      ids=["cat-2861379", "cat-2861380"], extra=["--synthetic"])
+p = Project.from_run(run)                      # or Project.from_run("runs/ueb-prep")
+p.module("ueb").set(rho=300)
+result = p.run("runs/ueb-rho300")
+```
+
+- **Plugins folder.** `install` copies the plugin file, its catalog and codec into
+  `${NGEN_PLUGINS_DIR:-~/.local/share/ngen/plugins}/<name>/`, with `install.json` (source, prefix,
+  library). `Project` reads only this folder, so a change in the model repo takes effect on the next
+  install. `plugins.installed()`, `get`, `remove`, `check` and `schema` work on it.
+- **Run files.** `prepare` runs the plugin's preparation command in `out`, which writes
+  `ngen-run.json`: the realization, the hydrofabric, and `"all"` or the lists of catchments and
+  nexuses. `Project.from_run(folder or RunSpec)` loads it; `RunSpec.from_files(realization=...,
+  gpkg=..., ids=...)` does the same for files you already have.
+- **Subsets.** A run with a catchment list passes those catchments and the nexuses they drain to
+  to ngen, instead of `"all"`. `catchment_ids()` returns the subset, and `set(...,
+  catchments=...)` refuses catchments outside it. A nexus list without a catchment list is refused.
+- **Two modes.** With the plugin's Python wrapper importing, a module is `live`: parameters are
+  read from the initialized model and checked by reading back, as for the built-in models. Without
+  it, the module is `config` (config files only): `parameters()` reads the config files, `set()`
+  edits them, and a parameter with no config key is refused. `p.module("ueb").mode` tells which.
+- **Checks before a run.** `run()` (and `plugins.check(name, run)`) first checks that the
+  realization has a module for the plugin with an existing `library_file`, that every run
+  catchment's `init_config` exists, and that every catchment's parameter file opens and has every
+  catalog key. All problems are reported together, before ngen starts.
+- **Terminal.** `ngen-bmi plugin install|list|check|prepare|run|schema|remove`, and the Make
+  targets `plugin-install`, `plugin-prepare`, `plugin-run`, `plugin-list`.
+- **UEB's NetCDF outputs.** UEB writes its per-cell NetCDF files relative to ngen's working folder
+  (the prepared folder), not to `run_dir`, so two runs from one prepared folder overwrite them. The
+  CSVs are kept per run.
+- **Tests.** `python -m pytest tools/ngen-bmi -m ueb` runs UEB end to end. It needs the `ueb`
+  plugin installed, ueb_bmi at `UEB_BMI_SRC` (default `~/ueb_bmi`), `data/gage-10109001` and the
+  baseline in `data/gage-10109001-ueb-baseline`; it skips otherwise, and `test-ngen-bmi` leaves
+  it out. `NGEN_LEAN_BIN=<ngen built without BMI C, Fortran and Python>` adds a run with that ngen.
+
 ## Install, test and the worked example (devcontainer)
 
 Use the Make targets. Each one installs into, or runs from, the workspace venv (`.venv-linux`), so
@@ -462,7 +514,7 @@ make -C commands ngen-bmi-routing-example OUT=/tmp/rx NPROCS=2   # examples/with
   1. the unit tests of both packages; the `bmi_setup` ones run only when it is installed from a
      checkout;
   2. `bmi_setup`'s wrapper integration (`-m wrappers`), for each wrapper that imports;
-  3. this package's ngen integration (`-m "ngen and not routing"`);
+  3. this package's ngen integration (`-m "ngen and not routing and not ueb"`);
   4. routed runs (`-m routing`): 2-day gauge runs with t-route, serial and on 2 MPI ranks. They
      skip without a routing build and t-route, and the MPI one without an `MPI=ON` build.
 - **Loader path.** `LD_LIBRARY_PATH` from the caller comes first. That lets a fixed library

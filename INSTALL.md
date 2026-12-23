@@ -108,3 +108,7 @@ cmake --build build --target ngen -- -j 2
 **Further information on each step:**
 
 Make sure all necessary [dependencies](doc/DEPENDENCIES.md) are installed, and then [build the main ngen target with CMake](doc/BUILDS_AND_CMAKE.md).  Then run the executable, as described [here for basic use](README.md#usage) or [here for distributed execution](doc/DISTRIBUTED_PROCESSING.md#examples). A step by step [instruction](https://github.com/NOAA-OWP/ngen/wiki/NGen-Tutorial) and install with more [options](https://github.com/NOAA-OWP/ngen/wiki/Building) are also provided on our wiki page.
+
+**Adding a model to an installed ngen:**
+
+To use a model that ngen's CMake does not build, you do not need to rebuild ngen. Install the model as a plugin into your home folder and run it with the ngen you already have; see [Adding a model to an installed ngen](doc/ADDING_A_MODEL_TO_AN_INSTALLED_NGEN.md) (prerequisites, installing, writing a plugin file, troubleshooting). Inside the devcontainer, see also [setup-commands.md](setup-commands.md#model-plugins).

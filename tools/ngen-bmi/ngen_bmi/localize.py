@@ -23,8 +23,8 @@ __all__ = ["LIBRARY_DIRS", "LIBRARY_PATH_ENV", "USER_LIBRARY_DIRS", "find_librar
 # level deeper, e.g. extern/evapotranspiration/evapotranspiration/cmake_build).
 LIBRARY_DIRS = ("extern/*/cmake_build", "extern/*/*/cmake_build")
 
-#: Colon-separated folders searched first for a library, e.g. an add-on model
-#: built outside this checkout (UEB's build_for_ngen.sh installs to ~/.local/ueb/lib).
+#: Colon-separated folders searched first for a library, e.g. a model built
+#: outside this checkout.
 LIBRARY_PATH_ENV = "NGEN_BMI_LIBRARY_PATH"
 
 #: Searched last: the default prefix layout of add-on build scripts (~/.local/<model>/lib).

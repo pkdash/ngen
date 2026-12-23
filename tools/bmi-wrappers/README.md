@@ -22,7 +22,7 @@ before it can be asked anything.
 
 Each wrapper is a Cython extension that links the model's BMI shared library at
 build time and loads it at import time. Build the matching native library before
-installing that wrapper. All ten distributions are pinned in
+installing that wrapper. All nine distributions are pinned in
 `requirements.txt`; the Makefile installs each one independently, skipping
 wrappers whose native library has not been built and returning an error if a
 package installation itself fails.
@@ -47,15 +47,12 @@ choices):
 | Soil Moisture Profiles | `build-smp-lib` | `extern/SoilMoistureProfiles/cmake_build/libsmpbmi.so` |
 | SNOW-17 | `build-snow17-lib` | `extern/snow17/cmake_build/libsnow17bmi.so` |
 | TOPMODEL | `build-topmodel-lib` | `extern/topmodel/cmake_build/libtopmodelbmi.so` |
-| UEB | `install-ueb` (alias `build-ueb-lib`) | `~/.local/ueb/lib/libbmiuebcxx.so` (`UEB_PREFIX`; UEB is an add-on built outside ngen) |
 
 The targets initialize their own model submodules and build only the needed
 library. Noah's target reconfigures the shared ngen `cmake_build` using the
 Fortran flags. SAC-SMA and SNOW-17 need a Fortran compiler and the
-`extern/iso_c_fortran_bmi` source tree. UEB needs the one-time `setup-boost` target
-first; `install-ueb` runs ueb_bmi's `scripts/build_for_ngen.sh`, which builds
-its own EWTS into the same prefix (see `setup-commands.md`, "UEB add-on"). The `build-bmi-wrapper-libs` convenience
-target builds all ten libraries and therefore has all of those prerequisites;
+`extern/iso_c_fortran_bmi` source tree. The `build-bmi-wrapper-libs` convenience
+target builds all nine libraries and therefore has all of those prerequisites;
 normally, build only the library for the wrapper you need.
 
 `build-noah-lib` reconfigures the same `cmake_build` every other configure
@@ -118,15 +115,13 @@ make -C commands bmi-io MODEL=noah CONFIG=data/gauge_01073000/NOAH/cat-11223.inp
 make -C commands bmi-io MODEL=topmodel         # registry config and working directory
 make -C commands bmi-io MODEL=sft              # registry config (Laramie) and working directory
 make -C commands bmi-io MODEL=smp              # registry config (conceptual soil storage)
-make -C commands bmi-io MODEL=ueb              # registry config (TWDEF_onecell) and working directory
-make -C commands bmi-io MODEL=ueb CONFIG=path/to/control.dat WORKDIR=path/to/model/data
 make -C commands bmi-io REALIZATION=data/example_bmi_multi_realization_config_w_noah_pet_cfe.json
 ```
 
 Models without a registered sample config (SAC-SMA and SNOW-17) require
 `CONFIG=...`. `WORKDIR` is optional and is repo-root-relative unless absolute;
 it selects the directory used to resolve paths referenced inside the model
-config. The registry supplies it for the LASAM, SFT, TOPMODEL, and UEB sample
+config. The registry supplies it for the LASAM, SFT, and TOPMODEL sample
 configs.
 
 SAC-SMA and SNOW-17 do ship a working example (`ex1`), but it is not
@@ -154,27 +149,9 @@ sed -i 's/^n_hrus *= *2/n_hrus = 1/' /tmp/snow17/ex1/run/namelist.bmi.HHWM8
 make -C commands bmi-io MODEL=snow17 CONFIG=/tmp/snow17/ex1/run/namelist.bmi.HHWM8 WORKDIR=/tmp/snow17/ex1/run
 ```
 
-The registered UEB sample is `extern/ueb-bmi/examples/TWDEF_onecell/control.dat`,
-a single-cell example whose forcing is read from `.dat` files. The older
-`examples/bmi_test` config no longer matches the UEB BMI: its `param.dat` stops
-at 32 parameters and lacks the 33rd (`Zw`), which UEB now reads. Introspection (`bmi-io`) only reads values, which
-is safe with this sample. Do not use it to drive the model through `set_value`:
-for forcing read from files, UEB's BMI points `Prec`/`Ta` at the *previous*
-timestep's slot (`src/bmi/bmi_ueb.cxx`, `GetValuePtr`), so calling `set_value`
-on them before the first `update()` writes out of bounds and corrupts the heap
-(`malloc(): invalid next size`), and after that the values you set are silently
-ignored.
-
-UEB writes its configured outputs even when only queried, so running the UEB
-sample writes `Point00.txt`, `SWE.nc`, `SWISM.nc`, and `SWIT.nc` into
-`extern/ueb-bmi/examples/TWDEF_onecell/` (ignored by the submodule's
-`.gitignore`). Delete them, or point `CONFIG`/`WORKDIR` at a copy of the
-example directory:
-
-```sh
-cp -r extern/ueb-bmi/examples/TWDEF_onecell /tmp/ueb_test
-make -C commands bmi-io MODEL=ueb CONFIG=/tmp/ueb_test/control.dat WORKDIR=/tmp/ueb_test
-```
+Models that ngen's CMake does not build, such as UEB, are not listed here: they
+are model plugins (`doc/ADDING_A_MODEL_TO_AN_INSTALLED_NGEN.md`), and a plugin
+installs its own Python wrapper.
 
 LASAM prints its mass-balance summary when it is finalized, so its `bmi-io`
 output starts with that block; the introspection report follows it.

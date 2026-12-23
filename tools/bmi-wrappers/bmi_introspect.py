@@ -389,8 +389,8 @@ def print_findings(findings, verbose):
 
 def registry_path(value):
     """A registry path: ``${VAR:-default}``, ``$VAR`` and ``~`` are expanded, and a
-    relative result is taken from the repo root. Add-on models such as UEB are
-    built outside the checkout (``~/.local/ueb``), so their ``lib_file`` is not
+    relative result is taken from the repo root. A model built outside the
+    checkout (for example under ``~/.local``) has a ``lib_file`` that is not
     repo-relative."""
     def default(match):
         return os.environ.get(match.group(1)) or match.group(2)
