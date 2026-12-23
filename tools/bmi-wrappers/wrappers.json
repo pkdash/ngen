@@ -160,21 +160,5 @@
     "sample_config": "extern/topmodel/topmodel/data/topmod.run",
     "working_directory": "extern/topmodel/topmodel",
     "realization_model_types": ["bmi_c_topmodel", "topmodel"]
-  },
-
-  "ueb": {
-    "description": "Utah Energy Balance snow model, via pymt_ueb",
-    "distribution": "pymt_ueb",
-    "import_path": "pymt_ueb",
-    "class_name": "UEB",
-    "lib_file": "${UEB_PREFIX:-~/.local/ueb}/lib/libbmiuebcxx.so",
-    "build_env": {
-      "UEB_ROOT": "extern/ueb-bmi",
-      "UEB_INCLUDE_DIR": "~/.local/ueb/include",
-      "UEB_LIB_DIR": "~/.local/ueb/lib"
-    },
-    "sample_config": "extern/ueb-bmi/examples/TWDEF_onecell/control.dat",
-    "working_directory": "extern/ueb-bmi/examples/TWDEF_onecell",
-    "realization_model_types": ["bmi_c++_ueb", "ueb"]
   }
 }

@@ -58,18 +58,31 @@ def _parameter_file(init_config: Path, file: PluginFile, folder: Path) -> Union[
     return _resolve(name, folder)
 
 
-def _codec_problems(plugin: Plugin, init_config: Path, folder: Path) -> List[str]:
-    """Open ``init_config`` the way ``Project`` does; every catalog ``config_key`` must be there.
+def _codec_setup(plugin: Plugin):
+    """``(codec, options, pointer, keys)`` for opening this plugin's ``init_config`` the way
+    ``Project`` does; None when the plugin has no config format.
 
-    Keys with a ``config_default`` may be missing (the model has a default).
+    ``keys`` are the catalog config keys that must be in the file (those with a
+    ``config_default`` may be missing: the model has a default). Raises if the catalog cannot
+    be read.
     """
-    from bmi_setup import Catalog, PointerConfig, open_config
+    from bmi_setup import Catalog
 
-    from ..project import config_has
     from ..registry import plugin_codec
     codec, options, pointer = plugin_codec(plugin)
     if codec is None:
-        return []
+        return None
+    keys = [p.config_key for p in Catalog.read(plugin.catalog_path())
+            if p.config_key and p.config_default is None]
+    return codec, options, pointer, keys
+
+
+def _codec_problems(plugin: Plugin, setup, init_config: Path, folder: Path) -> List[str]:
+    """Open ``init_config`` as ``_codec_setup`` says; every key it lists must be there."""
+    from bmi_setup import PointerConfig, open_config
+
+    from ..project import config_has
+    codec, options, pointer, keys = setup
     try:
         if pointer is not None:
             cfg = PointerConfig.read(init_config, codec, folder, line=pointer.line,
@@ -78,11 +91,9 @@ def _codec_problems(plugin: Plugin, init_config: Path, folder: Path) -> List[str
         else:
             cfg = open_config(codec, init_config, folder, **options)
             where = init_config
-        catalog = Catalog.read(plugin.catalog_path())
-    except Exception as e:                                # noqa: BLE001
+    except Exception as e:                                    # noqa: BLE001
         return [f"{init_config}: cannot read the parameters ({type(e).__name__}: {e})"]
-    missing = [p.config_key for p in catalog
-               if p.config_key and p.config_default is None and not config_has(cfg, p.config_key)]
+    missing = [k for k in keys if not config_has(cfg, k)]
     if missing:
         return [f"{where} has no {', '.join(missing)} (config keys in {plugin.catalog_path()})"]
     return []
@@ -103,7 +114,17 @@ def _run_problems(file: PluginFile, run: RunSpec, plugin: Optional[Plugin] = Non
     libraries: Dict[str, Path] = {}
     missing_init: List[str] = []
     param_problems: List[str] = []
-    codec_problems: Optional[List[str]] = None       # from the first readable parameter file
+    # Every distinct parameter file is opened: a model that reads it by position (UEB) would
+    # take shifted values from a file that lacks a key, in any catchment.
+    codec_problems: List[str] = []
+    setup = None
+    if plugin is not None and file.parameters:
+        try:
+            setup = _codec_setup(plugin)
+        except Exception as e:                                # noqa: BLE001
+            codec_problems.append(f"{plugin.catalog_path()}: cannot read the catalog "
+                                  f"({type(e).__name__}: {e})")
+    opened: Set[Path] = set()
     matched = 0
     for cat in catchments:
         block = per_catchment.get(cat) or {}
@@ -131,8 +152,9 @@ def _run_problems(file: PluginFile, run: RunSpec, plugin: Optional[Plugin] = Non
                 elif not found.is_file():
                     param_problems.append(f"parameter file not found: {found} "
                                           f"(from {init_path})")
-                elif plugin is not None and codec_problems is None:
-                    codec_problems = _codec_problems(plugin, init_path, run.folder)
+                elif setup is not None and found.resolve() not in opened:
+                    opened.add(found.resolve())
+                    codec_problems.extend(_codec_problems(plugin, setup, init_path, run.folder))
     problems = []
     if matched == 0:
         problems.append(f"realization {run.realization} has no module for this plugin "
@@ -147,7 +169,11 @@ def _run_problems(file: PluginFile, run: RunSpec, plugin: Optional[Plugin] = Non
                         f"taken from the run folder {run.folder}): {_some(missing_init)}")
     if param_problems:
         problems.append(f"{len(param_problems)} parameter file problem(s): {_some(param_problems)}")
-    problems.extend(codec_problems or [])
+    if len(codec_problems) == 1:
+        problems.extend(codec_problems)
+    elif codec_problems:
+        problems.append(f"{len(codec_problems)} parameter file(s) cannot be used: "
+                        + _some(codec_problems))
     return problems
 
 
@@ -157,7 +183,7 @@ def check(plugin_or_path: Union[Plugin, PathLike], run: Optional[RunSpec] = None
 
     ``plugin_or_path`` is an installed :class:`Plugin`, the name of one, or a
     plugin file or model repo that is not installed. Nothing is built or run.
-    For an installed plugin, the run checks also open the first catchment's
+    For an installed plugin, the run checks also open every catchment's
     parameter file with the plugin's config format and check that every
     catalog ``config_key`` is in it. ``ngen`` is the binary to check the BMI
     type against (default: as :func:`ngen_bmi.runner.find_ngen` finds it).

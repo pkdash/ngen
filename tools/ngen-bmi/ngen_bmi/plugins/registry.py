@@ -153,8 +153,15 @@ def _install_wrapper(file: PluginFile, folder: Path, values: Dict[str, str],
         try:
             env = {k: fill_one(v, values, where=f"wrapper.build_env.{k}")
                    for k, v in wrapper.build_env.items()}
-            run_streaming([sys.executable, "-m", "pip", "install", wrapper.requirement],
+            pip = [sys.executable, "-m", "pip", "install"]
+            # pip keeps an installed wrapper ("already satisfied"), which would stay compiled
+            # against the library this install may just have rebuilt: rebuild it (no cached
+            # wheel), then install its dependencies as usual.
+            run_streaming(pip + ["--force-reinstall", "--no-deps", "--no-cache-dir",
+                                 wrapper.requirement],
                           cwd=source, log=folder / "wrapper-install.log", env=env)
+            run_streaming(pip + [wrapper.requirement],
+                          cwd=source, log=folder / "wrapper-deps.log", env=env)
         except PluginError as e:
             warnings.warn(f"{file.name}: its Python wrapper did not install, so Project uses it "
                           f"config-only: {e}", PluginWarning, stacklevel=3)

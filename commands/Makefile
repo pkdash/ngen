@@ -720,7 +720,7 @@ test-ngen-bmi:
 	    echo "SKIP bmi_setup unit and wrapper tests: installed without its source; use install-ngen-bmi BMI_SETUP=/path/to/BMI/bmi_setup"; \
 	fi; \
 	echo "== 3. ngen integration"; \
-	skippable_pytest -q -rs tools/ngen-bmi -m "ngen and not routing" || failed=1; \
+	skippable_pytest -q -rs tools/ngen-bmi -m "ngen and not routing and not ueb" || failed=1; \
 	echo "== 4. routed runs (t-route)"; \
 	skippable_pytest -q -rs tools/ngen-bmi -m routing || failed=1; \
 	exit $$failed

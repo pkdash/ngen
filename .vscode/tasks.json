@@ -257,7 +257,7 @@
             "id": "bmiModel",
             "type": "pickString",
             "description": "Which model's BMI wrapper to query (key from tools/bmi-wrappers/wrappers.json)",
-            "options": ["cfe", "noah", "lasam", "pet", "sac_sma", "sft", "smp", "snow17", "topmodel", "ueb"],
+            "options": ["cfe", "noah", "lasam", "pet", "sac_sma", "sft", "smp", "snow17", "topmodel"],
             "default": "cfe"
         },
         {

@@ -185,6 +185,21 @@ def test_check_opens_parameter_file_with_codec(installed_ll, ll_run):
     assert len(problems) == 1 and "lambda" in problems[0] and str(param) in problems[0]
 
 
+def test_check_opens_every_catchments_parameter_file(installed_ll, ll_run):
+    """UEB reads param.dat by position, so a key missing in any catchment's file shifts every
+    later value: the check reads each distinct parameter file, not only the first."""
+    from ngen_bmi import plugins
+    param = ll_run.folder / "ll" / "cat-2" / "param.dat"
+    param.write_bytes(param.read_bytes().replace(b"lambda:", b"lamda:"))
+    problems = plugins.check(installed_ll, ll_run)
+    assert len(problems) == 1 and "lambda" in problems[0] and str(param) in problems[0]
+    first = ll_run.folder / "ll" / "cat-1" / "param.dat"
+    first.write_bytes(first.read_bytes().replace(b"rho:", b"roh:"))
+    problems = plugins.check(installed_ll, ll_run)
+    assert len(problems) == 1 and "2 parameter file(s)" in problems[0]
+    assert str(param) in problems[0] and str(first) in problems[0]
+
+
 def test_live_mode_uses_wrapper(prepared_fake, tmp_path):
     p = Project.from_run(prepared_fake)
     assert p.module_modes() == {"fake": "live"}

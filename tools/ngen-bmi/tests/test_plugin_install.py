@@ -353,3 +353,25 @@ def test_prep_env_rebuilt_when_python_changes(installed_fake, hf_gpkg, tmp_path)
     set_python("3.1")
     plugins.prepare("fake", gpkg=hf_gpkg, forcing=hf_gpkg, start="a", end="b", out=tmp_path / "r2")
     assert (marker.stat().st_ino, marker.read_text()) != first
+
+
+def test_wrapper_rebuilt_on_reinstall(plugins_home, fake_repo, fake_ngen, tmp_path, monkeypatch):
+    """pip treats an installed wrapper as satisfied, so a reinstall (after the model was rebuilt)
+    would keep a wrapper compiled against the old library: it is force-reinstalled, without
+    pip's wheel cache, and then its dependencies are installed as usual."""
+    from ngen_bmi.plugins import registry
+    req = "fake-wrapper @ file:///nowhere/fake-wrapper"
+    edit_plugin_file(fake_repo, wrapper={"import": "fake_wrapper:FakeBmi", "requirement": req})
+    real = registry.run_streaming
+    pip_calls = []
+
+    def record(cmd, **kw):
+        if cmd[1:3] == ["-m", "pip"]:
+            pip_calls.append(cmd[3:])
+            return None
+        return real(cmd, **kw)
+
+    monkeypatch.setattr(registry, "run_streaming", record)
+    plugins.install(fake_repo, prefix=tmp_path / "prefix")
+    assert pip_calls == [["install", "--force-reinstall", "--no-deps", "--no-cache-dir", req],
+                         ["install", req]]
