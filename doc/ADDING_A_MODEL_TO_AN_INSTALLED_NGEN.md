@@ -8,7 +8,7 @@ installed ngen and you only have your home folder.
 `ngen_bmi` ([tools/ngen-bmi](../tools/ngen-bmi/README.md)) turns such a model into a **model
 plugin**. The model ships a small JSON file, `ngen-plugin.json`. From it, `ngen_bmi` builds the
 model into your home folder, prepares a run folder, sets parameters by name and runs ngen. The UEB
-snow model ([UCHIC/ueb_bmi](https://github.com/UCHIC/ueb_bmi), branch `ueb-bmi-data-prep`) is the
+snow model ([UCHIC/ueb_bmi](https://github.com/UCHIC/ueb_bmi), branch `ngen-plugin`) is the
 worked example throughout.
 
 For the realization settings of each BMI type, see [BMI_MODELS.md](BMI_MODELS.md).
@@ -127,7 +127,7 @@ Each optional section adds one thing:
 | `wrapper` | live mode: the model's Python BMI wrapper (§4) | config-only mode |
 
 UEB's file is
-[`ngen-plugin.json`](https://github.com/UCHIC/ueb_bmi/blob/ueb-bmi-data-prep/ngen-plugin.json) in
+[`ngen-plugin.json`](https://github.com/UCHIC/ueb_bmi/blob/ngen-plugin/ngen-plugin.json) in
 ueb_bmi; it uses every section but `codec`. `ngen-bmi plugin schema` prints the JSON Schema (a copy
 is [`ngen-plugin.schema.json`](../tools/ngen-bmi/ngen_bmi/plugins/ngen-plugin.schema.json)).
 
@@ -168,7 +168,7 @@ A build script is not required. If the model's own build can install into a pref
   `--prefix` if it is not the plugin's.
 
 Write a script only when the build needs more than that. UEB does:
-[`scripts/build_for_ngen.sh`](https://github.com/UCHIC/ueb_bmi/blob/ueb-bmi-data-prep/scripts/build_for_ngen.sh)
+[`scripts/build_for_ngen.sh`](https://github.com/UCHIC/ueb_bmi/blob/ngen-plugin/scripts/build_for_ngen.sh)
 also builds EWTS, fetches ngen's `bmi.hxx`, and sets the RPATH. Whatever the build is, it must:
 
 1. **run without root and install under the prefix** (for example `~/.local/<model>`);
@@ -406,7 +406,7 @@ UEB needs NetCDF and a Boost with the compiled `serialization` library; give its
 also builds Boost, and then install with `--no-build`.) Install from a clone:
 
 ```bash
-git clone -b ueb-bmi-data-prep https://github.com/UCHIC/ueb_bmi.git ~/ueb_bmi
+git clone -b ngen-plugin https://github.com/UCHIC/ueb_bmi.git ~/ueb_bmi
 BOOST_ROOT=/path/to/boost ngen-bmi plugin install ~/ueb_bmi
 # builds EWTS and UEB into ~/.local/ueb, checks ldd, installs pymt_ueb
 ngen-bmi plugin prepare ueb --gpkg basin.gpkg --forcing forcings.nc \

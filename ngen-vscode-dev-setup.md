@@ -437,7 +437,7 @@ Things to know:
 ### Model plugins (models built outside ngen)
 
 Some models are **not built by ngen's CMake**. UEB, the Utah Energy Balance snow model
-([UCHIC/ueb_bmi](https://github.com/UCHIC/ueb_bmi), branch `ueb-bmi-data-prep`), is the example.
+([UCHIC/ueb_bmi](https://github.com/UCHIC/ueb_bmi), branch `ngen-plugin`), is the example.
 ngen loads such a model's library at run time from the realization's `library_file`; UEB is
 `bmi_c++`, which is compiled into every ngen build, so it works with any of the configurations above
 and needs no ngen reconfigure.

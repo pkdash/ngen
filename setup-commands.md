@@ -180,7 +180,7 @@ From a terminal instead (paths may be absolute, start with `~`, or be relative t
 
 ```bash
 make -C commands setup-boost                                  # once only, if the model links Boost
-make -C commands plugin-install PLUGIN_SRC=/path/to/ueb_bmi   # clone of UCHIC/ueb_bmi, branch ueb-bmi-data-prep
+make -C commands plugin-install PLUGIN_SRC=/path/to/ueb_bmi   # clone of UCHIC/ueb_bmi, branch ngen-plugin
 make -C commands plugin-list
 make -C commands plugin-prepare PLUGIN=ueb GPKG=data/basin.gpkg FORCING=data/forcings.nc \
     START=2010-12-01 END=2011-01-31 OUT=runs/basin-ueb PREP_ARGS="--synthetic"

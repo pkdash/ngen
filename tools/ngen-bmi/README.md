@@ -447,7 +447,7 @@ truncates its rate to `int`). It is outside BMI and has no ticket; the catalog k
 A model that ngen's CMake does not build comes in as a **model plugin**: its repo ships an
 `ngen-plugin.json`, and `ngen_bmi.plugins` builds it, prepares run folders for it, and lets
 `Project` set its parameters by name. UEB ([UCHIC/ueb_bmi](https://github.com/UCHIC/ueb_bmi),
-branch `ueb-bmi-data-prep`) is the first. How to write a plugin file, and what the model's library
+branch `ngen-plugin`) is the first. How to write a plugin file, and what the model's library
 needs, is in
 [doc/ADDING_A_MODEL_TO_AN_INSTALLED_NGEN.md](../../doc/ADDING_A_MODEL_TO_AN_INSTALLED_NGEN.md); the
 notebook [examples/plugin_ueb.ipynb](examples/plugin_ueb.ipynb) runs the whole flow.
